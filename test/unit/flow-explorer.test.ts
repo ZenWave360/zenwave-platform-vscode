@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { EVENTFLOW_PROTOCOL, type OutboundMessage } from '../../src/eventflow/protocol.js';
 import { DiagramSession } from '../../src/eventflow/session.js';
 import { flowRequestSupport, traceOfFinding } from '../../src/flowexplorer/explore.js';
+import { cappedGraph, cappedText, classifyDocumentReference, flowToolParams, FLOW_TOOLS } from '../../src/flowexplorer/tool-input.js';
 import {
   failureMessage, findingFromDiagnostic, Replay, REPLAY_COMMANDS, startOfFinding, stepLabel, stepSummary,
   type FlowFindingRef,
@@ -211,7 +212,45 @@ test('a replay leaves a variant for the full diagram', async () => {
   assert.equal(session.requests, before);
 });
 
-test('the manifest declares the commands and the replay keys the code uses', () => {
+test('documents are named by a URI, an absolute path or a workspace-relative path', () => {
+  assert.equal(classifyDocumentReference('file:///w/a.zfl'), 'uri');
+  assert.equal(classifyDocumentReference('vscode-vfs://github/o/r/a.zfl'), 'uri');
+  assert.equal(classifyDocumentReference('C:\\w\\a.zfl'), 'absolute');
+  assert.equal(classifyDocumentReference('C:/w/a.zfl'), 'absolute');
+  assert.equal(classifyDocumentReference('/w/a.zfl'), 'absolute');
+  assert.equal(classifyDocumentReference('flows/a.zfl'), 'relative');
+  assert.equal(classifyDocumentReference('a.zfl'), 'relative');
+});
+
+test('the tools pass on what the agent gave and nothing else', () => {
+  assert.deepEqual(flowToolParams({ uri: URI }), {});
+  assert.deepEqual(flowToolParams({ uri: URI, flow: 'F', semantics: { delivery: 'atLeastOnce' }, checks: ['E3'], start: 'S', stateId: 's1' }), { flow: 'F', semantics: { delivery: 'atLeastOnce' }, checks: ['E3'], start: 'S' });
+});
+
+test('a long result is cut with the way to ask for less, and a graph stays valid JSON', () => {
+  assert.equal(cappedText('short', 10), 'short');
+  assert.match(cappedText('x'.repeat(30), 10), /^x{10}\n… 20 more characters were left out/);
+  const graph = { flow: 'F', start: 'S', complete: true, nodes: Array.from({ length: 200 }, (_, index) => ({ id: `s${index}`, pad: 'x'.repeat(50) })), edges: Array.from({ length: 300 }, (_, index) => ({ id: `e${index}` })) };
+  const small = cappedGraph(graph, 2000) as { nodes: unknown[]; edges: unknown[]; omitted: { nodes: number; edges: number } };
+  assert.ok(JSON.stringify(small).length <= 2000);
+  assert.ok(small.nodes.length < 200);
+  assert.equal(small.omitted.nodes, 200 - small.nodes.length);
+  assert.equal(small.omitted.edges, 300 - small.edges.length);
+  assert.deepEqual(cappedGraph({ nodes: [1], edges: [] }), { nodes: [1], edges: [] });
+});
+
+test('the manifest declares the tools, the commands and the replay keys the code uses', () => {
+  const tools = manifest.contributes.languageModelTools as { name: string; modelDescription: string; inputSchema: { type: string; properties: Record<string, unknown>; required: string[] }; when: string }[];
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), Object.values(FLOW_TOOLS).map((tool) => tool.name).sort());
+  for (const tool of Object.values(FLOW_TOOLS)) {
+    const declared = tools.find((candidate) => candidate.name === tool.name)!;
+    assert.ok(declared.modelDescription.length > 200, `${tool.name} describes itself to the model`);
+    assert.equal(declared.inputSchema.type, 'object');
+    assert.deepEqual(declared.inputSchema.required, ['uri']);
+    assert.ok('uri' in declared.inputSchema.properties);
+    const request = { exploration: 'flowExploration', stateGraph: 'flowStateGraph', trace: 'flowTrace' }[tool.support];
+    assert.ok(declared.when.includes(`'zenwave/${request}' in zenwave.languageServerRequests`), `${tool.name} is offered only for a server that advertises its request`);
+  }
   const commands = manifest.contributes.commands.map((command: { command: string }) => command.command);
   const palette = manifest.contributes.menus.commandPalette as { command: string; when?: string }[];
   for (const command of ['showCounterexample', 'replayCounterexample', 'replayNext', 'replayPrevious', 'replayClose']) {

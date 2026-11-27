@@ -17,6 +17,7 @@ import { remoteArchitecture } from './smoke-remote.js';
 import { outcomeOf } from '../src/preview/selection.js';
 import type { Preview } from '../src/lsp/requests.js';
 import type { FlowExplorerApi } from '../src/flowexplorer/feature.js';
+import { FLOW_TOOLS } from '../src/flowexplorer/tool-input.js';
 
 const EXTENSION_ID = 'ZenWave360.zenwave-platform';
 
@@ -1859,8 +1860,8 @@ async function previewOnDisk(api: LanguageServerApi, preview: PreviewApi): Promi
 
 /** Runs in both the desktop extension host and the browser Web Worker host. */
 /**
- * FX-R12 and FX-R13 against the real server and the real pages: an explorer finding offers its counterexample as a
- * sequence diagram in the preview's page and as a replay on the full EventFlow diagram,.
+ * FX-R12, FX-R13, FX-R14 against the real server and the real pages: an explorer finding offers its counterexample as a
+ * sequence diagram in the preview's page and as a replay on the full EventFlow diagram, and the language model tools answer.
  * A server that does not advertise the requests must show none of it, and nothing fails (the packaged build against pinned
  * versions takes that branch).
  */
@@ -1870,13 +1871,15 @@ async function flowExplorerCounterexample(api: LanguageServerApi, eventflow: Eve
   const document = await vscode.workspace.openTextDocument(await fixture('lsp/explore/order.zfl'));
   await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.One, preview: false });
   const uri = document.uri.toString();
+  const hasModelApi = typeof (vscode as { lm?: { registerTool?: unknown } }).lm?.registerTool === 'function';
 
   if (!api.advertisedRequests.includes('zenwave/flowTrace')) {
     const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>('vscode.executeCodeActionProvider', document.uri, new vscode.Range(0, 0, 40, 0), vscode.CodeActionKind.QuickFix.value);
     assert((actions ?? []).every((action) => !/counterexample/i.test(action.title)), `An older server was offered a counterexample: ${(actions ?? []).map((action) => action.title).join('; ')}`);
+    assert(flows.tools.length === 0, `Tools registered for a server that does not advertise their requests: ${flows.tools.join(', ')}`);
     const outcome = await vscode.commands.executeCommand<{ kind: string }>('zenwave.flow.showCounterexample');
     assert(outcome.kind === 'none' && flows.counterexample === undefined, `showCounterexample on an older server: ${JSON.stringify(outcome)}`);
-    console.log('PASS: a server without the flow explorer requests shows no counterexample actions');
+    console.log('PASS: a server without the flow explorer requests shows no counterexample actions and registers no tools');
     return;
   }
 
@@ -1938,6 +1941,33 @@ async function flowExplorerCounterexample(api: LanguageServerApi, eventflow: Eve
   assert(flows.replay === undefined && await vscode.commands.executeCommand('zenwave.flow.replayNext') === false, 'A closed replay still steps');
   console.log(`PASS: the replay opens the full EventFlow diagram, highlights ${first.traceNodeIds.length} of ${first.nodeIds.length} nodes for step 1 and others for step 2, steps with Next and Previous, and Close clears it`);
 
+  // FX-R14: the tools.
+  if (!hasModelApi) {
+    assert(flows.tools.length === 0, 'Tools registered in an editor without the language model API');
+    console.log('PASS: an editor without the language model API registers no tools');
+  } else {
+    assert(Object.values(FLOW_TOOLS).every((tool) => flows.tools.includes(tool.name)), `Tools registered: ${flows.tools.join(', ')}`);
+    const lm = vscode.lm;
+    const names = lm.tools.map((tool) => tool.name);
+    assert(Object.values(FLOW_TOOLS).every((tool) => names.includes(tool.name)), `vscode.lm.tools lacks the flow tools: ${names.join(', ')}`);
+    const call = async (name: string, input: object): Promise<string> => {
+      const result = await lm.invokeTool(name, { input, toolInvocationToken: undefined });
+      return result.content.map((part) => part instanceof vscode.LanguageModelTextPart ? part.value : '').join('\n');
+    };
+    const explored = JSON.parse(await call(FLOW_TOOLS.explore.name, { uri })) as { flow: string; starts: { start: string; findings: { check: string; range: { line: number } }[] }[] };
+    const e1 = explored.starts[0]?.findings.find((item) => item.check === 'E1');
+    assert(explored.flow === 'OrderFlow' && e1, `The explore tool did not report the E1: ${JSON.stringify(explored).slice(0, 300)}`);
+    const none = JSON.parse(await call(FLOW_TOOLS.explore.name, { uri, checks: [] })) as { starts: { findings: unknown[] }[] };
+    assert(none.starts[0]?.findings.length === 0, 'checks: [] still returned findings');
+    const graph = JSON.parse(await call(FLOW_TOOLS.stateGraph.name, { uri, start: 'PlaceOrder' })) as { nodes: unknown[]; edges: unknown[] };
+    assert(graph.nodes.length > 1 && graph.edges.length > 0, 'The state graph tool returned no graph');
+    const explained = await call(FLOW_TOOLS.explain.name, { uri, finding: { check: 'E1', line: e1.range.line } });
+    assert(explained.includes('```mermaid\nsequenceDiagram') && explained.includes('"trace"'), `The explain tool: ${explained.slice(0, 300)}`);
+    let rejected = '';
+    await call(FLOW_TOOLS.explore.name, { uri, semantics: { nope: 'x' } }).catch((error: unknown) => { rejected = error instanceof Error ? error.message : String(error); });
+    assert(rejected !== '', 'An unknown semantics switch was not refused');
+    console.log(`PASS: the three language model tools answer over the real server (${e1.check} found, ${graph.nodes.length} states, unknown switch refused: ${rejected.slice(0, 60)})`);
+  }
   await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   await waitFor(() => flows.counterexample === undefined, 'Closing all editors left the counterexample panel open');
 }

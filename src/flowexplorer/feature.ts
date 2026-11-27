@@ -7,6 +7,7 @@ import { fileName } from '../model/editor-tabs.js';
 import { openCounterexample, type CounterexamplePanel } from '../preview/counterexample.js';
 import { flowRequestSupport, traceOfFinding } from './explore.js';
 import { failureMessage, findingFromDiagnostic, REPLAY_COMMANDS, Replay, type FlowFindingRef } from './trace.js';
+import { registerFlowTools } from './tools.js';
 
 export const FLOW_COMMANDS = {
   showCounterexample: 'zenwave.flow.showCounterexample',
@@ -31,6 +32,8 @@ export interface FlowExplorerApi {
   readonly counterexample: CounterexamplePanel | undefined;
   /** The replay running now: the step shown and the diagram it is on. */
   readonly replay: { readonly replay: Replay; readonly editor: EventFlowEditorApi } | undefined;
+  /** The names of the language model tools registered, for tests (FX-R14). */
+  readonly tools: readonly string[];
 }
 
 /** What a command takes: the finding, as the code action passes it. */
@@ -204,9 +207,11 @@ export function registerFlowExplorer(
     vscode.languages.registerCodeActionsProvider({ language: 'zfl' }, provider, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
     { dispose: () => { endReplay(); counterexample?.panel.dispose(); } },
   );
+  const tools = registerFlowTools(context, server, logger);
 
   return {
     get counterexample() { return counterexample; },
     get replay() { return replaying; },
+    get tools() { return tools.names; },
   };
 }

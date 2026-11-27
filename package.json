@@ -1223,6 +1223,183 @@
         "key": "escape",
         "when": "zenwave.flowReplayActive && activeCustomEditorId == zenwave.eventflow"
       }
+    ],
+    "languageModelTools": [
+      {
+        "name": "zenwave_exploreFlow",
+        "toolReferenceName": "zenwaveExploreFlow",
+        "displayName": "Explore a ZenWave Flow",
+        "modelDescription": "Explores every interleaving of a ZenWave ZFL flow (the flow explorer, model checking over the flow's deliveries, timers and ZDL lifecycles) and returns the result as JSON: per start the result (ok, violations, incomplete), the number of states and transitions, the states at rest classed good or bad, and the findings. A finding has a check id (E1 to E8, for example E3 is a lifecycle state the flow reaches that the expected end state does not allow), a message, its source line and a trace: the steps (command or timer, source line, events emitted, state diff, assumptions) that lead to it. Use it to check a flow after writing or editing it, then fix the flow and call it again to see the finding gone. It reads the document as open in the editor, runs no Java and changes nothing. Ask with different semantics, for example {\"delivery\": \"atLeastOnce\"}, to see whether a finding depends on redelivery. For the picture of one finding use zenwave_explainFlowFinding; for the whole explored graph use zenwave_flowStateGraph.",
+        "userDescription": "Explores a ZFL flow for deadlocks, bad end states and other findings, with the trace of each.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(type-hierarchy)",
+        "tags": [
+          "zenwave",
+          "zfl",
+          "flow"
+        ],
+        "when": "zenwave.languageServerAvailable && 'zenwave/flowExploration' in zenwave.languageServerRequests",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "uri": {
+              "type": "string",
+              "description": "The ZFL document: a file URI (file:///…), an absolute path, or a path relative to the first workspace folder."
+            },
+            "flow": {
+              "type": "string",
+              "description": "The flow to explore. Required when the document declares several flows; leave out otherwise."
+            },
+            "semantics": {
+              "type": "object",
+              "description": "Semantics switches that override the flow's defaults, for example {\"delivery\": \"atLeastOnce\"} to ask whether a finding survives redelivery. An unknown switch or value is rejected with the allowed ones.",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            },
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Check ids to run, for example [\"E3\", \"E5\"]. Leave out to run all checks E1 to E8; an empty array runs none and returns only the exploration summary."
+            }
+          },
+          "required": [
+            "uri"
+          ]
+        }
+      },
+      {
+        "name": "zenwave_flowStateGraph",
+        "toolReferenceName": "zenwaveFlowStateGraph",
+        "displayName": "Get the State Graph of a ZenWave Flow",
+        "modelDescription": "Returns the state graph the flow explorer built for one start of a ZenWave ZFL flow, as JSON: nodes are the states (stable id, each member's state, pending deliveries, armed timers, ends reached, whether it is at rest and good or bad) and edges are the steps between them (kind: delivery, async call or timer; the command or timer, its source line, the events it emits, the assumptions it made). Ids are stable for an unchanged flow, so a node id can be passed to zenwave_explainFlowFinding as stateId to get the shortest path to it. `cut` is true when the graph was cut at the explorer's state cap, and `complete` says whether it was explored fully. A large graph is shortened to fit, and the result says how many nodes and edges were left out. Read-only.",
+        "userDescription": "Gets the explored state graph of a ZFL flow start.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(type-hierarchy)",
+        "tags": [
+          "zenwave",
+          "zfl",
+          "flow"
+        ],
+        "when": "zenwave.languageServerAvailable && 'zenwave/flowStateGraph' in zenwave.languageServerRequests",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "uri": {
+              "type": "string",
+              "description": "The ZFL document: a file URI (file:///…), an absolute path, or a path relative to the first workspace folder."
+            },
+            "flow": {
+              "type": "string",
+              "description": "The flow to explore. Required when the document declares several flows; leave out otherwise."
+            },
+            "start": {
+              "type": "string",
+              "description": "The start to return the graph of. Required when the flow has several starts; the exploration lists them."
+            },
+            "semantics": {
+              "type": "object",
+              "description": "Semantics switches that override the flow's defaults, for example {\"delivery\": \"atLeastOnce\"} to ask whether a finding survives redelivery. An unknown switch or value is rejected with the allowed ones.",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            },
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Check ids to run while exploring; they classify the states as good or bad. Leave out for all of E1 to E8."
+            }
+          },
+          "required": [
+            "uri"
+          ]
+        }
+      },
+      {
+        "name": "zenwave_explainFlowFinding",
+        "toolReferenceName": "zenwaveExplainFlowFinding",
+        "displayName": "Explain a ZenWave Flow Finding",
+        "modelDescription": "Explains one finding of the ZenWave flow explorer: returns its counterexample as a JSON trace (the steps from the start to the finding: command or timer, source line, events emitted, state diff, assumptions, and the state id each step reaches) and as a Mermaid sequence diagram with the participants of the flow, where the step that breaks the check is marked with the check id. Pass the finding as the exploration reports it: { check, line } (line is the finding's range.line, 1-based; add subject when the exploration gives one). Or pass stateId, a node id of the state graph, to get the shortest trace to that state, unmarked. Use it to understand why a finding happens before changing the flow. Read-only.",
+        "userDescription": "Explains a flow finding as a trace and a sequence diagram.",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(type-hierarchy)",
+        "tags": [
+          "zenwave",
+          "zfl",
+          "flow"
+        ],
+        "when": "zenwave.languageServerAvailable && 'zenwave/flowTrace' in zenwave.languageServerRequests",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "uri": {
+              "type": "string",
+              "description": "The ZFL document: a file URI (file:///…), an absolute path, or a path relative to the first workspace folder."
+            },
+            "flow": {
+              "type": "string",
+              "description": "The flow to explore. Required when the document declares several flows; leave out otherwise."
+            },
+            "start": {
+              "type": "string",
+              "description": "The start the finding belongs to; the tool finds it from the exploration when left out."
+            },
+            "finding": {
+              "type": "object",
+              "description": "The finding to explain, as zenwave_exploreFlow lists it.",
+              "properties": {
+                "check": {
+                  "type": "string",
+                  "description": "The check id, for example E3."
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "The finding's source line (range.line)."
+                },
+                "subject": {
+                  "type": "string",
+                  "description": "The finding's subject, to tell two findings of one check on one line apart."
+                }
+              },
+              "required": [
+                "check",
+                "line"
+              ]
+            },
+            "stateId": {
+              "type": "string",
+              "description": "A state id from zenwave_flowStateGraph, instead of finding."
+            },
+            "semantics": {
+              "type": "object",
+              "description": "Semantics switches that override the flow's defaults, for example {\"delivery\": \"atLeastOnce\"} to ask whether a finding survives redelivery. An unknown switch or value is rejected with the allowed ones.",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            }
+          },
+          "required": [
+            "uri"
+          ]
+        }
+      }
     ]
   },
   "devDependencies": {
