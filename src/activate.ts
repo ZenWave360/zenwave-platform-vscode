@@ -7,6 +7,7 @@ import {
 import { Logger } from './host/logger.js';
 import type { LanguageServerHost } from './lsp/client.js';
 import { registerEventFlowEditor, type EventFlowApi } from './eventflow/feature.js';
+import { registerFlowExplorer, type FlowExplorerApi } from './flowexplorer/feature.js';
 import { registerModelExplorer, type ModelExplorerApi } from './explorer/feature.js';
 import { registerLanguageServer, type LanguageServerApi } from './lsp/feature.js';
 import { registerModelActions, type ModelActionsApi } from './model/actions.js';
@@ -22,6 +23,7 @@ export interface ZenwaveExtensionApi {
   readonly explorer: ModelExplorerApi;
   readonly eventflow: EventFlowApi;
   readonly preview: PreviewApi;
+  readonly flowExplorer: FlowExplorerApi;
   readonly modelActions: ModelActionsApi;
 }
 
@@ -65,7 +67,8 @@ export function activate(
   const explorer = registerModelExplorer(context, languageServer, logger);
   const eventflow = registerEventFlowEditor(context, languageServer, logger, explorer.diagramPanels);
   const preview = registerPreviewEditor(context, languageServer, logger);
-  return { languageServer, explorer, eventflow, preview, modelActions };
+  const flowExplorer = registerFlowExplorer(context, languageServer, logger, eventflow);
+  return { languageServer, explorer, eventflow, preview, modelActions, flowExplorer };
 }
 
 /**

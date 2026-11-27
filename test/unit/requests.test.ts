@@ -44,7 +44,9 @@ test('every request the server advertises today has a wrapper sending the wire p
     { method: 'zenwave/preview', params: { textDocument: { uri: 'file:///w/a.zfl' }, sequenceRenderMode: 'SEPARATE_VARIANTS' } },
     { method: 'zenwave/symbolAt', params: { textDocument: { uri: 'file:///w/a.zfl' }, position: { line: 14, character: 30 } } },
   ]);
-  assert.deepEqual(Object.values(ZENWAVE_REQUESTS).filter((method) => method !== ZENWAVE_REQUESTS.conceptAt && method !== ZENWAVE_REQUESTS.statResource && method !== ZENWAVE_REQUESTS.readResource),
+  const newer: string[] = [ZENWAVE_REQUESTS.conceptAt, ZENWAVE_REQUESTS.statResource, ZENWAVE_REQUESTS.readResource,
+    ZENWAVE_REQUESTS.flowExploration, ZENWAVE_REQUESTS.flowStateGraph, ZENWAVE_REQUESTS.flowTrace]; // not in the recorded list of that server
+  assert.deepEqual(Object.values(ZENWAVE_REQUESTS).filter((method) => !newer.includes(method)),
     // The server still advertises reverseReferences; this client no longer calls it (Find References replaced it, NAV-R19).
     json('customRequests.json').filter((method) => method !== 'zenwave/reverseReferences'));
 });

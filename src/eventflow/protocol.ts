@@ -59,6 +59,8 @@ export type PageMessage =
   | { readonly type: 'setViewMode'; readonly payload: { readonly viewMode: ViewMode } }
   | { readonly type: 'setDisplaySettings'; readonly payload: { readonly displaySettings: DisplaySettings } }
   | { readonly type: 'highlightNode'; readonly payload: { readonly nodeId: string | null } }
+  /** A trace step on the flow diagram (FX-R13): emphasises the ids and dims the rest; `null` clears it. Sent only after the host has such a highlight. */
+  | { readonly type: 'setHighlight'; readonly payload: { readonly highlight: { readonly nodeIds: readonly string[]; readonly edgeIds: readonly string[]; readonly label?: string } | null } }
   /** The positions could not be written; the toolbar page shows the message in its status bar (EF-R22). */
   | { readonly type: 'savePositionsFailed'; readonly payload: { readonly message: string } };
 
@@ -92,6 +94,11 @@ export interface PageProbe {
   readonly nodeIds: readonly string[];
   /** `data-id` of the nodes carrying the renderer's highlight class. */
   readonly highlightedNodeIds: readonly string[];
+  /** A trace highlight (FX-R13) is on the page: the diagram dims what it does not highlight. */
+  readonly traceActive: boolean;
+  /** `data-id` of the nodes and edges the trace highlight emphasises. */
+  readonly traceNodeIds: readonly string[];
+  readonly traceEdgeIds: readonly string[];
   /** The rendered text of the diagram, for label checks. */
   readonly text: string;
   /** The `kind` of the state the host script is showing, if any. */

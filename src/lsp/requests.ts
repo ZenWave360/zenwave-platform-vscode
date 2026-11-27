@@ -16,6 +16,9 @@ export const ZENWAVE_REQUESTS = {
   eventFlowViews: 'zenwave/eventFlowViews',
   preview: 'zenwave/preview',
   symbolAt: 'zenwave/symbolAt',
+  flowExploration: 'zenwave/flowExploration',
+  flowStateGraph: 'zenwave/flowStateGraph',
+  flowTrace: 'zenwave/flowTrace',
   conceptAt: 'zenwave/conceptAt',
   statResource: 'zenwave/statResource',
   readResource: 'zenwave/readResource',
@@ -171,6 +174,58 @@ export interface SymbolAt {
   readonly range?: LspRange;
 }
 
+/** The optional parameters the three flow explorer requests share (FX-R14). `semantics` values are the server's switches (FX-R3). */
+export interface FlowExplorerParams {
+  readonly flow?: string;
+  readonly semantics?: Readonly<Record<string, string | number | boolean>>;
+  readonly checks?: readonly string[];
+  readonly start?: string;
+}
+
+/** One step of a trace (FX-R7): a command or a timer, with the EventFlow ids it crosses. Only what the extension reads is typed. */
+export interface FlowTraceStep {
+  readonly state?: string;
+  readonly kind?: string;
+  readonly command?: string;
+  readonly timer?: string;
+  readonly trigger?: string;
+  readonly line?: number;
+  readonly emits?: readonly string[];
+  readonly diff?: Readonly<Record<string, string>>;
+  readonly assumed?: readonly string[];
+  readonly flowNodes?: readonly string[];
+  readonly flowEdges?: readonly string[];
+}
+
+export interface FlowFindingResult {
+  readonly check: string;
+  readonly message: string;
+  readonly range?: { readonly line: number };
+  readonly subject?: string;
+  readonly trace?: readonly FlowTraceStep[];
+}
+
+/** `zenwave/flowExploration` (FX-R7). The summary and the rest pass through unread. */
+export interface FlowExploration {
+  readonly flow: string;
+  readonly result?: string;
+  readonly starts: readonly { readonly start: string; readonly findings?: readonly FlowFindingResult[] }[];
+  readonly findings?: readonly FlowFindingResult[];
+}
+
+/** What `zenwave/flowTrace` is asked for: exactly one of a finding or a state id (FX-R12). */
+export interface FlowTraceTarget {
+  readonly finding?: { readonly check: string; readonly line: number; readonly subject?: string };
+  readonly stateId?: string;
+}
+
+/** `zenwave/flowTrace` (FX-R12): the Mermaid sequence diagram and the trace it draws. */
+export interface FlowTrace {
+  readonly mermaid: string;
+  readonly start: string;
+  readonly trace: readonly FlowTraceStep[];
+}
+
 /** Why the server could not answer for a document (`data.kind` of a -32803 error). */
 export type DocumentFailureKind = 'documentUnreadable' | 'documentNotFound' | 'unsupportedDocument';
 
@@ -211,6 +266,16 @@ function expect<T>(method: string, result: RequestResult, valid: (value: unknown
   return valid(result.value)
     ? { kind: 'ok', value: result.value as T }
     : { kind: 'failed', reason: `Language server answered ${method} with an unexpected shape` };
+}
+
+function flowParams(uri: string, params: FlowExplorerParams): Record<string, unknown> {
+  return {
+    textDocument: { uri },
+    ...(params.flow === undefined ? {} : { flow: params.flow }),
+    ...(params.semantics === undefined ? {} : { semantics: params.semantics }),
+    ...(params.checks === undefined ? {} : { checks: params.checks }),
+    ...(params.start === undefined ? {} : { start: params.start }),
+  };
 }
 
 const isArray = (value: unknown): boolean => Array.isArray(value);
@@ -266,6 +331,27 @@ export class ZenwaveRequests {
     };
     return expect(ZENWAVE_REQUESTS.preview, await this.issuer.request(ZENWAVE_REQUESTS.preview, params),
       (value) => isObject(value) && Array.isArray(value.representations) && typeof value.defaultRepresentationId === 'string');
+  }
+
+  /** The explorer's result for one flow (FX-R7, FX-R14); `flow` is required when the document has several. */
+  async flowExploration(uri: string, params: FlowExplorerParams = {}): Promise<RequestResult<FlowExploration>> {
+    return expect(ZENWAVE_REQUESTS.flowExploration,
+      await this.issuer.request(ZENWAVE_REQUESTS.flowExploration, flowParams(uri, params)),
+      (value) => isObject(value) && typeof value.flow === 'string' && Array.isArray(value.starts));
+  }
+
+  /** The state graph of one start (FX-R11). Passed on as the server built it: the graph is not read here. */
+  async flowStateGraph(uri: string, params: FlowExplorerParams = {}): Promise<RequestResult<Readonly<Record<string, unknown>>>> {
+    return expect(ZENWAVE_REQUESTS.flowStateGraph,
+      await this.issuer.request(ZENWAVE_REQUESTS.flowStateGraph, flowParams(uri, params)),
+      (value) => isObject(value) && Array.isArray(value.nodes) && Array.isArray(value.edges));
+  }
+
+  /** The trace of a finding, or the shortest trace to a state, and its sequence diagram (FX-R12). */
+  async flowTrace(uri: string, target: FlowTraceTarget, params: FlowExplorerParams = {}): Promise<RequestResult<FlowTrace>> {
+    return expect(ZENWAVE_REQUESTS.flowTrace,
+      await this.issuer.request(ZENWAVE_REQUESTS.flowTrace, { ...flowParams(uri, params), ...target }),
+      (value) => isObject(value) && typeof value.mermaid === 'string' && typeof value.start === 'string' && Array.isArray(value.trace));
   }
 
   /** The symbol at a position, as the reference requests accept it; `null` when nothing is there. */

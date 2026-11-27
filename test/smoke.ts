@@ -16,6 +16,8 @@ import { contentHash, PREVIEW_VIEW_TYPES, isPreviewViewType, type PreviewProbe }
 import { remoteArchitecture } from './smoke-remote.js';
 import { outcomeOf } from '../src/preview/selection.js';
 import type { Preview } from '../src/lsp/requests.js';
+import type { FlowExplorerApi } from '../src/flowexplorer/feature.js';
+import { FLOW_TOOLS } from '../src/flowexplorer/tool-input.js';
 
 const EXTENSION_ID = 'ZenWave360.zenwave-platform';
 
@@ -1857,6 +1859,140 @@ async function previewOnDisk(api: LanguageServerApi, preview: PreviewApi): Promi
 }
 
 /** Runs in both the desktop extension host and the browser Web Worker host. */
+/**
+ * FX-R12, FX-R13, FX-R14 against the real server and the real pages: an explorer finding offers its counterexample as a
+ * sequence diagram in the preview's page and as a replay on the full EventFlow diagram, and the language model tools answer.
+ * A server that does not advertise the requests must show none of it, and nothing fails (the packaged build against pinned
+ * versions takes that branch).
+ */
+async function flowExplorerCounterexample(api: LanguageServerApi, eventflow: EventFlowApi, flows: FlowExplorerApi): Promise<void> {
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  await vscode.workspace.openTextDocument(await fixture('lsp/explore/shop.zdl'));
+  const document = await vscode.workspace.openTextDocument(await fixture('lsp/explore/order.zfl'));
+  await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.One, preview: false });
+  const uri = document.uri.toString();
+  const hasModelApi = typeof (vscode as { lm?: { registerTool?: unknown } }).lm?.registerTool === 'function';
+
+  if (!api.advertisedRequests.includes('zenwave/flowTrace')) {
+    const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>('vscode.executeCodeActionProvider', document.uri, new vscode.Range(0, 0, 40, 0), vscode.CodeActionKind.QuickFix.value);
+    assert((actions ?? []).every((action) => !/counterexample/i.test(action.title)), `An older server was offered a counterexample: ${(actions ?? []).map((action) => action.title).join('; ')}`);
+    assert(flows.tools.length === 0, `Tools registered for a server that does not advertise their requests: ${flows.tools.join(', ')}`);
+    const outcome = await vscode.commands.executeCommand<{ kind: string }>('zenwave.flow.showCounterexample');
+    assert(outcome.kind === 'none' && flows.counterexample === undefined, `showCounterexample on an older server: ${JSON.stringify(outcome)}`);
+    console.log('PASS: a server without the flow explorer requests shows no counterexample actions and registers no tools');
+    return;
+  }
+
+  // The server's own finding: E1 on the cancelled branch.
+  const finding = await waitFor(() => vscode.languages.getDiagnostics(document.uri).find((item) => String(typeof item.code === 'object' ? item.code.value : item.code) === 'zfl.explore.E1'),
+    'The explorer reported no E1 for lsp/explore/order.zfl', 60000);
+  const codeActions = await waitFor(async () => {
+    const found = await vscode.commands.executeCommand<vscode.CodeAction[]>('vscode.executeCodeActionProvider', document.uri, finding.range, vscode.CodeActionKind.QuickFix.value);
+    const titles = (found ?? []).map((action) => action.title);
+    return titles.some((title) => /Show counterexample as sequence/.test(title)) && titles.some((title) => /Replay counterexample on EventFlow/.test(title)) ? found : undefined;
+  }, 'The E1 diagnostic did not offer the two counterexample actions', 30000);
+  const sequenceAction = codeActions.find((action) => /Show counterexample as sequence/.test(action.title))!;
+  const replayAction = codeActions.find((action) => /Replay counterexample on EventFlow/.test(action.title))!;
+
+  // FX-R12: the trace as a sequence diagram in the preview's page.
+  const shown = await vscode.commands.executeCommand<{ kind: string; steps: number }>(sequenceAction.command!.command, ...(sequenceAction.command!.arguments ?? []));
+  assert(shown.kind === 'shown' && shown.steps >= 3, `Show counterexample: ${JSON.stringify(shown)}`);
+  const sequence = await waitFor(() => flows.counterexample, 'No counterexample panel opened');
+  const drawn = await waitFor(async () => {
+    const probe = await sequence.session.probe().catch(() => undefined);
+    return probe && probe.renderedId === 'counterexample' && probe.svgCount === 1 && probe.notice === undefined ? probe : undefined;
+  }, `The counterexample was not drawn: ${JSON.stringify(sequence.session.data)}`, 60000);
+  assert(drawn.renderedHash === contentHash(sequence.counterexample.mermaid) && drawn.text.includes('E1'), `The drawing is not the server's trace: ${drawn.text.slice(0, 200)}`);
+  assert(drawn.content.diagrams.failed === 0, 'The counterexample diagram failed to render');
+  assert(sequence.session.requests >= 1 && sequence.session.representations.length === 1, 'The counterexample panel does not use a preview session');
+  console.log('PASS: the E1 diagnostic offers "Show counterexample as sequence"; the trace is drawn by the preview page');
+
+  // FX-R13: the replay on the full EventFlow diagram, step by step.
+  const replaying = await vscode.commands.executeCommand<{ kind: string; steps: number }>(replayAction.command!.command, ...(replayAction.command!.arguments ?? []));
+  assert(replaying.kind === 'replaying' && replaying.steps === shown.steps, `Replay: ${JSON.stringify(replaying)}`);
+  const editor = await waitFor(() => eventflow.editorsFor(uri)[0], `No EventFlow diagram opened for ${uri}`, 30000);
+  await waitFor(() => editor.session.page.kind === 'ready' ? true : undefined, 'The EventFlow page never said it loaded', 60000);
+  const replay = await waitFor(() => flows.replay, 'No replay is running');
+  assert(replay.editor === editor, 'The replay is not on the diagram of the document');
+  let lastProbe: unknown;
+  const forStep = async (index: number) => waitFor(async () => {
+    const current = flows.replay?.replay;
+    if (!current || current.index !== index) return undefined;
+    const probe = await editor.probe().catch(() => undefined);
+    lastProbe = probe && { traceActive: probe.traceActive, stateKind: probe.stateKind, traceNodeIds: probe.traceNodeIds, wanted: current.step.flowNodes };
+    const wanted = current.step.flowNodes ?? [];
+    return probe && probe.traceActive && probe.stateKind === 'trace-replay' && wanted.length > 0 && wanted.every((id) => probe.traceNodeIds.includes(id)) && probe.traceNodeIds.length === wanted.length ? probe : undefined;
+  }, `The diagram did not highlight step ${index + 1}: ${JSON.stringify(editor.session.traceHighlight)} ${JSON.stringify(lastProbe)}`, 60000);
+  const first = await forStep(0);
+  assert(first.nodeIds.length > first.traceNodeIds.length, 'The replay highlighted every node, so nothing is dimmed');
+  assert(editor.session.lastRenderBundle?.variant === null || editor.session.lastRenderBundle?.variant === undefined, 'The replay is not on the full diagram');
+  assert(first.cspViolations.length === 0, `Content security policy violations: ${first.cspViolations.join('; ')}`);
+  assert(await vscode.commands.executeCommand('zenwave.flow.replayNext') === true, 'Next did not move');
+  const second = await forStep(1);
+  assert(second.traceNodeIds.join() !== first.traceNodeIds.join() || second.traceEdgeIds.join() !== first.traceEdgeIds.join(), 'Step 2 highlights what step 1 did');
+  assert(await vscode.commands.executeCommand('zenwave.flow.replayPrevious') === true, 'Previous did not move');
+  await forStep(0);
+  assert(await vscode.commands.executeCommand('zenwave.flow.replayPrevious') === false, 'Previous moved before the first step');
+  // The banner's own buttons run the same commands.
+  editor.session.receive({ type: 'zenwave.host.action', payload: { command: 'zenwave.flow.replayNext' } });
+  await forStep(1);
+  assert(await vscode.commands.executeCommand('zenwave.flow.replayClose') === true, 'Close did not end the replay');
+  await waitFor(async () => {
+    const probe = await editor.probe().catch(() => undefined);
+    return probe && !probe.traceActive && probe.traceNodeIds.length === 0 && probe.stateKind === undefined ? probe : undefined;
+  }, 'Closing the replay did not clear the highlight', 30000);
+  assert(flows.replay === undefined && await vscode.commands.executeCommand('zenwave.flow.replayNext') === false, 'A closed replay still steps');
+  console.log(`PASS: the replay opens the full EventFlow diagram, highlights ${first.traceNodeIds.length} of ${first.nodeIds.length} nodes for step 1 and others for step 2, steps with Next and Previous, and Close clears it`);
+
+  // A replay holds for the text it was found in: an edit ends it, clears the highlight and says so.
+  const again = await vscode.commands.executeCommand<{ kind: string }>(replayAction.command!.command, ...(replayAction.command!.arguments ?? []));
+  assert(again.kind === 'replaying', `Second replay: ${JSON.stringify(again)}`);
+  await waitFor(() => flows.replay, 'The second replay did not start');
+  await forStep(0);
+  const edited = await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.One, preview: false });
+  try {
+    await edited.edit((edit) => edit.insert(new vscode.Position(document.lineCount - 1, 0), '\n'));
+    await waitFor(() => flows.replay === undefined, 'Editing the flow did not end the replay');
+    await waitFor(async () => {
+      const probe = await editor.probe().catch(() => undefined);
+      return probe && !probe.traceActive && probe.stateKind === undefined ? probe : undefined;
+    }, 'The edit left the highlight on the diagram', 30000);
+  } finally {
+    await vscode.commands.executeCommand('workbench.action.files.revert');
+  }
+  console.log('PASS: editing the flow ends the replay and clears the highlight');
+
+  // FX-R14: the tools.
+  if (!hasModelApi) {
+    assert(flows.tools.length === 0, 'Tools registered in an editor without the language model API');
+    console.log('PASS: an editor without the language model API registers no tools');
+  } else {
+    assert(Object.values(FLOW_TOOLS).every((tool) => flows.tools.includes(tool.name)), `Tools registered: ${flows.tools.join(', ')}`);
+    const lm = vscode.lm;
+    const names = lm.tools.map((tool) => tool.name);
+    assert(Object.values(FLOW_TOOLS).every((tool) => names.includes(tool.name)), `vscode.lm.tools lacks the flow tools: ${names.join(', ')}`);
+    const call = async (name: string, input: object): Promise<string> => {
+      const result = await lm.invokeTool(name, { input, toolInvocationToken: undefined });
+      return result.content.map((part) => part instanceof vscode.LanguageModelTextPart ? part.value : '').join('\n');
+    };
+    const explored = JSON.parse(await call(FLOW_TOOLS.explore.name, { uri })) as { flow: string; starts: { start: string; findings: { check: string; range: { line: number } }[] }[] };
+    const e1 = explored.starts[0]?.findings.find((item) => item.check === 'E1');
+    assert(explored.flow === 'OrderFlow' && e1, `The explore tool did not report the E1: ${JSON.stringify(explored).slice(0, 300)}`);
+    const none = JSON.parse(await call(FLOW_TOOLS.explore.name, { uri, checks: [] })) as { starts: { findings: unknown[] }[] };
+    assert(none.starts[0]?.findings.length === 0, 'checks: [] still returned findings');
+    const graph = JSON.parse(await call(FLOW_TOOLS.stateGraph.name, { uri, start: 'PlaceOrder' })) as { nodes: unknown[]; edges: unknown[] };
+    assert(graph.nodes.length > 1 && graph.edges.length > 0, 'The state graph tool returned no graph');
+    const explained = await call(FLOW_TOOLS.explain.name, { uri, finding: { check: 'E1', line: e1.range.line } });
+    assert(explained.includes('```mermaid\nsequenceDiagram') && explained.includes('"trace"'), `The explain tool: ${explained.slice(0, 300)}`);
+    let rejected = '';
+    await call(FLOW_TOOLS.explore.name, { uri, semantics: { nope: 'x' } }).catch((error: unknown) => { rejected = error instanceof Error ? error.message : String(error); });
+    assert(rejected !== '', 'An unknown semantics switch was not refused');
+    console.log(`PASS: the three language model tools answer over the real server (${e1.check} found, ${graph.nodes.length} states, unknown switch refused: ${rejected.slice(0, 60)})`);
+  }
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  await waitFor(() => flows.counterexample === undefined, 'Closing all editors left the counterexample panel open');
+}
+
 export async function run(): Promise<void> {
   const extension = vscode.extensions.getExtension(EXTENSION_ID);
   assert(extension, `${EXTENSION_ID} was not installed in the test host`);
@@ -1864,7 +2000,7 @@ export async function run(): Promise<void> {
   await extension.activate();
   assert(extension.isActive, `${EXTENSION_ID} did not activate`);
   await sharedLspFoundation();
-  const { languageServer: api, explorer, eventflow, preview, modelActions: actions } = extension.exports as ZenwaveExtensionApi;
+  const { languageServer: api, explorer, eventflow, preview, modelActions: actions, flowExplorer } = extension.exports as ZenwaveExtensionApi;
   modelActionsApi = actions;
   const desktop = vscode.env.uiKind === vscode.UIKind.Desktop;
   await explorerBeforeAnyDocument(api, explorer, desktop);
@@ -1874,6 +2010,7 @@ export async function run(): Promise<void> {
   await eventflowDiagrams(api, explorer, eventflow);
   if (desktop) await eventflowOnDisk(api, eventflow);
   await previewModels(api, preview, desktop);
+  await flowExplorerCounterexample(api, eventflow, flowExplorer);
   await previewZw(api, preview);
   if (desktop) await previewOnDisk(api, preview);
   if (desktop) await modelActionsOnDisk(api);
