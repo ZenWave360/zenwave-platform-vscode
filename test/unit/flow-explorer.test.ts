@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { EVENTFLOW_PROTOCOL, type OutboundMessage } from '../../src/eventflow/protocol.js';
 import { DiagramSession } from '../../src/eventflow/session.js';
 import { flowRequestSupport, traceOfFinding } from '../../src/flowexplorer/explore.js';
-import { cappedGraph, cappedText, classifyDocumentReference, flowToolParams, FLOW_TOOLS } from '../../src/flowexplorer/tool-input.js';
+import { cappedJson, classifyDocumentReference, documentAccess, flowToolParams, isInside, FLOW_TOOLS } from '../../src/flowexplorer/tool-input.js';
 import {
   failureMessage, findingFromDiagnostic, Replay, REPLAY_COMMANDS, startOfFinding, stepLabel, stepSummary,
   type FlowFindingRef,
@@ -62,6 +62,11 @@ test('a finding is read from its diagnostic: the check from the code, the flow f
   assert.equal(findingFromDiagnostic(URI, { ...diagnostic, data: { language: 'zfl', check: 'E3', flow: 'FromData' } })?.flow, 'FromData');
   assert.equal(findingFromDiagnostic(URI, { ...diagnostic, code: { value: 'zfl.explore.E12', target: {} } })?.check, 'E12');
   assert.equal(findingFromDiagnostic(URI, { ...diagnostic, message: 'no suffix' })?.flow, undefined);
+  const withSubject = findingFromDiagnostic(URI, { ...diagnostic, message: 'm (E3, flow PlaceOrderFlow, subject Payment)' });
+  assert.equal(withSubject?.flow, 'PlaceOrderFlow');
+  assert.equal(withSubject?.subject, 'Payment');
+  assert.equal(findingFromDiagnostic(URI, { ...diagnostic, data: { subject: 'Order' } })?.subject, 'Order');
+  assert.equal(findingFromDiagnostic(URI, diagnostic)?.subject, undefined);
   for (const code of ['zfl.explore.incomplete', 'zfl.walk.x', undefined, 3]) {
     assert.equal(findingFromDiagnostic(URI, { ...diagnostic, code: code as string }), undefined, String(code));
   }
@@ -100,6 +105,19 @@ test('a finding is explained with the start the exploration names, or without on
   await traceOfFinding(given.requests, ref, flowRequestSupport(['zenwave/flowExploration', 'zenwave/flowTrace']), { start: 'A' });
   assert.deepEqual(given.sent.map((request) => request.method), ['zenwave/flowTrace']);
   assert.equal((given.sent[0]?.params as { start: string }).start, 'A');
+});
+
+test('two findings of one check on one line are told apart by their subject', async () => {
+  const exploration: FlowExploration = { flow: 'F', starts: [{ start: 'A', findings: [
+    { check: 'E3', message: 'm', range: { line: 9 }, subject: 'Order' },
+    { check: 'E3', message: 'm', range: { line: 9 }, subject: 'Payment' },
+  ] }] };
+  const trace = { mermaid: 'sequenceDiagram', start: 'A', trace: STEPS };
+  const server = issuer((method) => ({ kind: 'ok', value: method === 'zenwave/flowExploration' ? exploration : trace }));
+  const ref = findingFromDiagnostic(URI, { code: 'zfl.explore.E3', message: 'm (E3, flow F, subject Payment)', range: { start: { line: 8 } } })!;
+  await traceOfFinding(server.requests, ref, flowRequestSupport(['zenwave/flowExploration', 'zenwave/flowTrace']));
+  assert.deepEqual((server.sent[1]?.params as { finding: unknown }).finding, { check: 'E3', line: 9, subject: 'Payment' });
+  assert.equal((server.sent[1]?.params as { start: string }).start, 'A');
 });
 
 test('a server that has none of the requests is told so in words', () => {
@@ -227,16 +245,39 @@ test('the tools pass on what the agent gave and nothing else', () => {
   assert.deepEqual(flowToolParams({ uri: URI, flow: 'F', semantics: { delivery: 'atLeastOnce' }, checks: ['E3'], start: 'S', stateId: 's1' }), { flow: 'F', semantics: { delivery: 'atLeastOnce' }, checks: ['E3'], start: 'S' });
 });
 
-test('a long result is cut with the way to ask for less, and a graph stays valid JSON', () => {
-  assert.equal(cappedText('short', 10), 'short');
-  assert.match(cappedText('x'.repeat(30), 10), /^x{10}\n… 20 more characters were left out/);
+test('a long result is shortened structurally, so the text is always valid JSON', () => {
+  const small = cappedJson({ flow: 'F' });
+  assert.deepEqual(small, { text: '{"flow":"F"}', omitted: 0 });
   const graph = { flow: 'F', start: 'S', complete: true, nodes: Array.from({ length: 200 }, (_, index) => ({ id: `s${index}`, pad: 'x'.repeat(50) })), edges: Array.from({ length: 300 }, (_, index) => ({ id: `e${index}` })) };
-  const small = cappedGraph(graph, 2000) as { nodes: unknown[]; edges: unknown[]; omitted: { nodes: number; edges: number } };
-  assert.ok(JSON.stringify(small).length <= 2000);
-  assert.ok(small.nodes.length < 200);
-  assert.equal(small.omitted.nodes, 200 - small.nodes.length);
-  assert.equal(small.omitted.edges, 300 - small.edges.length);
-  assert.deepEqual(cappedGraph({ nodes: [1], edges: [] }), { nodes: [1], edges: [] });
+  const capped = cappedJson(graph, 2000);
+  assert.ok(capped.text.length <= 2000);
+  const parsed = JSON.parse(capped.text) as { nodes: unknown[]; edges: unknown[]; omitted: { nodes: number; edges?: number } };
+  assert.ok(parsed.nodes.length < 200);
+  assert.equal(parsed.omitted.nodes, 200 - parsed.nodes.length);
+  assert.equal(capped.omitted, 200 - parsed.nodes.length + 300 - parsed.edges.length);
+  assert.equal(graph.nodes.length, 200, 'the input is not changed');
+  assert.ok(!capped.text.includes('left out'), 'no prose inside the JSON');
+  // Nested lists (the findings of a start) are shortened where they are, and say so beside them.
+  const nested = JSON.parse(cappedJson({ starts: [{ start: 'A', findings: Array.from({ length: 50 }, (_, index) => ({ check: 'E1', pad: 'y'.repeat(40), index })) }] }, 800, 2).text) as { starts: { findings: unknown[]; omitted: { findings: number } }[] };
+  assert.equal(nested.starts[0]!.omitted.findings, 50 - nested.starts[0]!.findings.length);
+});
+
+test('a tool opens only a ZFL inside a trusted workspace, or one already open', () => {
+  const access = { trusted: true, folders: ['file:///c%3A/work/shop'], openFlows: ['file:///c%3A/elsewhere/open.zfl'] };
+  assert.deepEqual(documentAccess('file:///c%3A/work/shop/flows/order.zfl', access), { allowed: true });
+  assert.deepEqual(documentAccess('file:///C:/Work/Shop/flows/order.zfl', access), { allowed: true });
+  assert.deepEqual(documentAccess('file:///c%3A/elsewhere/open.zfl', access), { allowed: true });
+  for (const refused of ['file:///c%3A/work/shop-other/order.zfl', 'file:///c%3A/work/shop/../secrets/order.zfl', 'file:///etc/passwd', 'https://example.com/work/shop/order.zfl', 'file:///c%3A/work/shop/notes.txt', 'file:///c%3A/work/shop/key.zfl.pem']) {
+    const decision = documentAccess(refused, access);
+    assert.equal(decision.allowed, false, refused);
+    assert.match((decision as { reason: string }).reason, /ZFL document|outside the workspace/);
+  }
+  assert.match((documentAccess('file:///c%3A/work/shop/a.zfl', { ...access, trusted: false }) as { reason: string }).reason, /not trusted/);
+  assert.equal(documentAccess('vscode-vfs://github/o/r/a.zfl', { ...access, folders: ['vscode-vfs://github/o/r'] }).allowed, true);
+  assert.equal(documentAccess('vscode-vfs://github/o/other/a.zfl', { ...access, folders: ['vscode-vfs://github/o/r'] }).allowed, false);
+  assert.equal(isInside('file:///w', 'file:///w'), true);
+  assert.equal(isInside('file:///w/', 'file:///w/a'), true);
+  assert.equal(isInside('file:///w', 'file:///wx/a'), false);
 });
 
 test('the manifest declares the tools, the commands and the replay keys the code uses', () => {

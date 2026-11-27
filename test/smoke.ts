@@ -1914,12 +1914,15 @@ async function flowExplorerCounterexample(api: LanguageServerApi, eventflow: Eve
   await waitFor(() => editor.session.page.kind === 'ready' ? true : undefined, 'The EventFlow page never said it loaded', 60000);
   const replay = await waitFor(() => flows.replay, 'No replay is running');
   assert(replay.editor === editor, 'The replay is not on the diagram of the document');
+  let lastProbe: unknown;
   const forStep = async (index: number) => waitFor(async () => {
-    if (replay.replay.index !== index) return undefined;
+    const current = flows.replay?.replay;
+    if (!current || current.index !== index) return undefined;
     const probe = await editor.probe().catch(() => undefined);
-    const wanted = replay.replay.step.flowNodes ?? [];
+    lastProbe = probe && { traceActive: probe.traceActive, stateKind: probe.stateKind, traceNodeIds: probe.traceNodeIds, wanted: current.step.flowNodes };
+    const wanted = current.step.flowNodes ?? [];
     return probe && probe.traceActive && probe.stateKind === 'trace-replay' && wanted.length > 0 && wanted.every((id) => probe.traceNodeIds.includes(id)) && probe.traceNodeIds.length === wanted.length ? probe : undefined;
-  }, `The diagram did not highlight step ${index + 1}: ${JSON.stringify(editor.session.traceHighlight)}`, 60000);
+  }, `The diagram did not highlight step ${index + 1}: ${JSON.stringify(editor.session.traceHighlight)} ${JSON.stringify(lastProbe)}`, 60000);
   const first = await forStep(0);
   assert(first.nodeIds.length > first.traceNodeIds.length, 'The replay highlighted every node, so nothing is dimmed');
   assert(editor.session.lastRenderBundle?.variant === null || editor.session.lastRenderBundle?.variant === undefined, 'The replay is not on the full diagram');
@@ -1940,6 +1943,24 @@ async function flowExplorerCounterexample(api: LanguageServerApi, eventflow: Eve
   }, 'Closing the replay did not clear the highlight', 30000);
   assert(flows.replay === undefined && await vscode.commands.executeCommand('zenwave.flow.replayNext') === false, 'A closed replay still steps');
   console.log(`PASS: the replay opens the full EventFlow diagram, highlights ${first.traceNodeIds.length} of ${first.nodeIds.length} nodes for step 1 and others for step 2, steps with Next and Previous, and Close clears it`);
+
+  // A replay holds for the text it was found in: an edit ends it, clears the highlight and says so.
+  const again = await vscode.commands.executeCommand<{ kind: string }>(replayAction.command!.command, ...(replayAction.command!.arguments ?? []));
+  assert(again.kind === 'replaying', `Second replay: ${JSON.stringify(again)}`);
+  await waitFor(() => flows.replay, 'The second replay did not start');
+  await forStep(0);
+  const edited = await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.One, preview: false });
+  try {
+    await edited.edit((edit) => edit.insert(new vscode.Position(document.lineCount - 1, 0), '\n'));
+    await waitFor(() => flows.replay === undefined, 'Editing the flow did not end the replay');
+    await waitFor(async () => {
+      const probe = await editor.probe().catch(() => undefined);
+      return probe && !probe.traceActive && probe.stateKind === undefined ? probe : undefined;
+    }, 'The edit left the highlight on the diagram', 30000);
+  } finally {
+    await vscode.commands.executeCommand('workbench.action.files.revert');
+  }
+  console.log('PASS: editing the flow ends the replay and clears the highlight');
 
   // FX-R14: the tools.
   if (!hasModelApi) {

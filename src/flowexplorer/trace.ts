@@ -8,7 +8,7 @@ import type { RequestResult } from '../lsp/supervisor.js';
 
 /** The code an explorer finding's diagnostic has: `zfl.explore.E3`. `zfl.explore.incomplete` is not a finding. */
 const FINDING_CODE = /^zfl\.explore\.(E\d+)$/;
-const FLOW_IN_MESSAGE = /\(E\d+, flow ([^)]+)\)\s*$/;
+const FLOW_IN_MESSAGE = /\(E\d+, flow ([^,)]+)(?:, subject ([^)]*))?\)\s*$/;
 
 /** A finding as `zenwave/flowTrace` names it (`finding` of its params) and the document and flow it is in. */
 export interface FlowFindingRef {
@@ -37,14 +37,17 @@ function codeText(code: DiagnosticLike['code']): string | undefined {
 
 /**
  * The finding a diagnostic reports, or nothing when it is not an explorer finding. The check comes from the code, and the flow
- * from `data` when the diagnostic still has it, otherwise from the message the server ends with `(E3, flow PlaceOrderFlow)`.
+ * from `data` when the diagnostic still has it, otherwise from the message the server ends with `(E3, flow PlaceOrderFlow)`. The subject, which tells two findings of one check on one line
+ * apart, comes the same way from `(E3, flow PlaceOrderFlow, subject Payment)`.
  */
 export function findingFromDiagnostic(uri: string, diagnostic: DiagnosticLike): FlowFindingRef | undefined {
   const check = FINDING_CODE.exec(codeText(diagnostic.code) ?? '')?.[1];
   if (check === undefined) return undefined;
-  const data = typeof diagnostic.data === 'object' && diagnostic.data !== null ? diagnostic.data as { flow?: unknown } : {};
-  const flow = typeof data.flow === 'string' ? data.flow : FLOW_IN_MESSAGE.exec(diagnostic.message)?.[1];
-  return { uri, ...(flow === undefined ? {} : { flow }), check, line: diagnostic.range.start.line + 1, message: diagnostic.message };
+  const data = typeof diagnostic.data === 'object' && diagnostic.data !== null ? diagnostic.data as { flow?: unknown; subject?: unknown } : {};
+  const suffix = FLOW_IN_MESSAGE.exec(diagnostic.message);
+  const flow = typeof data.flow === 'string' ? data.flow : suffix?.[1];
+  const subject = typeof data.subject === 'string' ? data.subject : suffix?.[2];
+  return { uri, ...(flow === undefined ? {} : { flow }), ...(subject === undefined ? {} : { subject }), check, line: diagnostic.range.start.line + 1, message: diagnostic.message };
 }
 
 function sameFinding(finding: FlowFindingResult, ref: FlowFindingRef): boolean {

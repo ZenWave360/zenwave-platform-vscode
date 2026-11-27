@@ -44,32 +44,82 @@ export function classifyDocumentReference(reference: string): 'uri' | 'absolute'
   return 'relative';
 }
 
-/** An agent's context is not unlimited: a result over `limit` characters is cut, and says so and how to ask for less. */
+/** An agent's context is not unlimited: a result over this many characters is shortened. */
 export const RESULT_LIMIT = 60000;
 
-export function cappedText(value: string, limit = RESULT_LIMIT): string {
-  if (value.length <= limit) return value;
-  return `${value.slice(0, limit)}\n… ${value.length - limit} more characters were left out; ask for one flow, fewer checks or one start to get less.`;
+function arrays(value: unknown, parent: Record<string, unknown> | undefined, key: string, found: { array: unknown[]; parent: Record<string, unknown> | undefined; key: string }[]): void {
+  if (Array.isArray(value)) {
+    found.push({ array: value, parent, key });
+    value.forEach((item) => arrays(item, undefined, '', found));
+  } else if (typeof value === 'object' && value !== null) {
+    for (const [name, item] of Object.entries(value)) arrays(item, value as Record<string, unknown>, name, found);
+  }
 }
 
 /**
- * The state graph as JSON, with its nodes and edges shortened until it fits (`omitted` says how many were dropped), so the
- * text stays valid JSON. Ids are stable, so a node an agent saw in a trace can still be asked for.
+ * A result as JSON text that fits `limit` characters and is always valid JSON: the longest list in it is halved until it fits,
+ * and the object holding it says how many entries it lost in `omitted`. Ids are stable, so what was left out can be asked for
+ * again with a narrower request. The prose that explains it is the caller's, in a part of its own.
  */
-export function cappedGraph(graph: Readonly<Record<string, unknown>>, limit = RESULT_LIMIT): Record<string, unknown> {
-  const nodes = Array.isArray(graph.nodes) ? graph.nodes as unknown[] : [];
-  const edges = Array.isArray(graph.edges) ? graph.edges as unknown[] : [];
-  let keep = Math.max(nodes.length, edges.length);
-  const build = (count: number): Record<string, unknown> => ({
-    ...graph,
-    nodes: nodes.slice(0, count),
-    edges: edges.slice(0, count),
-    ...(count < nodes.length || count < edges.length ? { omitted: { nodes: Math.max(0, nodes.length - count), edges: Math.max(0, edges.length - count), note: 'the graph was shortened to fit; ask with a narrower flow or checks, or for a state by id with the trace tool' } } : {}),
-  });
-  let shown = build(keep);
-  while (keep > 1 && JSON.stringify(shown).length > limit) {
-    keep = Math.floor(keep / 2);
-    shown = build(keep);
+export function cappedJson(value: unknown, limit = RESULT_LIMIT, space?: number): { readonly text: string; readonly omitted: number } {
+  const copy = JSON.parse(JSON.stringify(value)) as unknown;
+  let omitted = 0;
+  let text = JSON.stringify(copy, null, space);
+  while (text.length > limit) {
+    const found: { array: unknown[]; parent: Record<string, unknown> | undefined; key: string }[] = [];
+    arrays(copy, undefined, '', found);
+    const longest = found.filter((entry) => entry.array.length > 1).sort((a, b) => JSON.stringify(b.array).length - JSON.stringify(a.array).length)[0];
+    if (!longest) break;
+    const keep = Math.floor(longest.array.length / 2);
+    const dropped = longest.array.length - keep;
+    longest.array.length = keep;
+    omitted += dropped;
+    if (longest.parent) {
+      const lost = (longest.parent.omitted ?? {}) as Record<string, number>;
+      lost[longest.key] = (lost[longest.key] ?? 0) + dropped;
+      longest.parent.omitted = lost;
+    }
+    text = JSON.stringify(copy, null, space);
   }
-  return shown;
+  return { text, omitted };
+}
+
+export const OMITTED_NOTE = 'Some list entries were left out to fit (`omitted` says how many, by list); ask for one flow, fewer checks, or one start to get less.';
+
+/** The directories a tool may read documents from, as URI strings, and how a candidate document is judged against them. */
+export interface DocumentAccess {
+  readonly trusted: boolean;
+  /** The workspace folders, as URI strings. */
+  readonly folders: readonly string[];
+  /** ZFL documents already open in the editor, as URI strings: they are the user's own. */
+  readonly openFlows: readonly string[];
+}
+
+function pathOf(uri: string): { scheme: string; authority: string; path: string } | undefined {
+  const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):(?:\/\/([^/?#]*))?([^?#]*)/.exec(uri);
+  if (!match) return undefined;
+  let path: string;
+  try { path = decodeURIComponent(match[3] ?? ''); } catch { return undefined; }
+  return { scheme: match[1]!.toLowerCase(), authority: (match[2] ?? '').toLowerCase(), path: path.toLowerCase() };
+}
+
+/** Whether `uri` is `folder` or below it. A `..` segment never counts as inside. */
+export function isInside(folder: string, uri: string): boolean {
+  const base = pathOf(folder);
+  const target = pathOf(uri);
+  if (!base || !target || base.scheme !== target.scheme || base.authority !== target.authority) return false;
+  if (target.path.split('/').includes('..')) return false;
+  const root = base.path.endsWith('/') ? base.path : `${base.path}/`;
+  return target.path === base.path || target.path.startsWith(root);
+}
+
+/**
+ * Whether a tool may open `uri` (FX-R14): the workspace is trusted (as for the server), and the document is a `.zfl` file below a
+ * workspace folder, or a ZFL already open in the editor. The reason is the text the model is given.
+ */
+export function documentAccess(uri: string, access: DocumentAccess): { readonly allowed: true } | { readonly allowed: false; readonly reason: string } {
+  if (!access.trusted) return { allowed: false, reason: 'The workspace is not trusted, so the ZenWave flow explorer is switched off. Trust the workspace to use it.' };
+  if (!/\.zfl$/i.test(pathOf(uri)?.path ?? '')) return { allowed: false, reason: `${uri} is not a ZFL document (.zfl); the flow explorer reads ZFL flows only.` };
+  if (access.openFlows.includes(uri) || access.folders.some((folder) => isInside(folder, uri))) return { allowed: true };
+  return { allowed: false, reason: `${uri} is outside the workspace folders. Give a .zfl file inside the workspace, as a path relative to the workspace folder or a file URI.` };
 }

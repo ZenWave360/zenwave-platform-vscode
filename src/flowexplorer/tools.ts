@@ -4,7 +4,7 @@ import type { LanguageServerApi } from '../lsp/feature.js';
 import type { FlowExplorerParams } from '../lsp/requests.js';
 import type { RequestResult } from '../lsp/supervisor.js';
 import { flowRequestSupport, traceOfFinding } from './explore.js';
-import { cappedGraph, cappedText, classifyDocumentReference, flowToolParams, FLOW_TOOLS, type FlowToolInput } from './tool-input.js';
+import { cappedJson, classifyDocumentReference, documentAccess, flowToolParams, FLOW_TOOLS, OMITTED_NOTE, type FlowToolInput } from './tool-input.js';
 import { failureMessage } from './trace.js';
 
 export interface FlowToolsApi {
@@ -18,13 +18,38 @@ function modelApi(): typeof vscode.lm | undefined {
   return typeof lm?.registerTool === 'function' ? lm : undefined;
 }
 
+/** The document an agent named, resolved against the workspace folders. Relative paths never leave a folder. */
 async function documentUri(reference: string): Promise<vscode.Uri> {
   const kind = classifyDocumentReference(reference);
   if (kind === 'uri') return vscode.Uri.parse(reference, true);
   if (kind === 'absolute') return vscode.Uri.file(reference);
-  const folder = vscode.workspace.workspaceFolders?.[0];
-  if (!folder) throw new Error(`"${reference}" is relative and no folder is open; give a file URI or an absolute path`);
-  return vscode.Uri.joinPath(folder.uri, ...reference.split(/[\\/]/).filter((part) => part !== '' && part !== '.'));
+  const parts = reference.split(/[\\/]/).filter((part) => part !== '' && part !== '.');
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  if (folders.length === 0) throw new Error(`"${reference}" is relative and no folder is open; open the workspace folder first`);
+  if (parts.includes('..')) throw new Error(`"${reference}" leaves the workspace folder; give a path inside it`);
+  const candidates = folders.map((folder) => vscode.Uri.joinPath(folder.uri, ...parts));
+  for (const candidate of candidates) {
+    try { await vscode.workspace.fs.stat(candidate); return candidate; } catch { /* the next folder */ }
+  }
+  return candidates[0]!;
+}
+
+/** The document the tools may open: inside the workspace, ZFL, and only in a trusted workspace (the server is not started otherwise). */
+async function allowedDocument(reference: string): Promise<vscode.Uri> {
+  const uri = await documentUri(reference);
+  const decision = documentAccess(uri.toString(), {
+    trusted: vscode.workspace.isTrusted,
+    folders: (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.toString()),
+    openFlows: vscode.workspace.textDocuments.filter((document) => document.languageId === 'zfl').map((document) => document.uri.toString()),
+  });
+  if (!decision.allowed) throw new Error(decision.reason);
+  return uri;
+}
+
+/** The JSON of a result and, when it had to be shortened, the sentence that says so in a part of its own. */
+function json(value: unknown, space?: number): string[] {
+  const capped = cappedJson(value, undefined, space);
+  return capped.omitted > 0 ? [capped.text, OMITTED_NOTE] : [capped.text];
 }
 
 function text(...parts: string[]): vscode.LanguageModelToolResult {
@@ -51,7 +76,7 @@ export function registerFlowTools(context: vscode.ExtensionContext, server: Lang
 
   /** The server has a document only while it is open. */
   async function open(input: FlowToolInput): Promise<string> {
-    const uri = await documentUri(input.uri);
+    const uri = await allowedDocument(input.uri);
     await vscode.workspace.openTextDocument(uri);
     return uri.toString();
   }
@@ -60,12 +85,12 @@ export function registerFlowTools(context: vscode.ExtensionContext, server: Lang
     async [FLOW_TOOLS.explore.name](input) {
       const uri = await open(input);
       const result = ok(await server.requests.flowExploration(uri, flowToolParams(input)));
-      return text(cappedText(JSON.stringify(result, null, 2)));
+      return text(...json(result, 2));
     },
     async [FLOW_TOOLS.stateGraph.name](input) {
       const uri = await open(input);
       const graph = ok(await server.requests.flowStateGraph(uri, flowToolParams(input)));
-      return text(JSON.stringify(cappedGraph(graph)));
+      return text(...json(graph));
     },
     async [FLOW_TOOLS.explain.name](input) {
       const uri = await open(input);

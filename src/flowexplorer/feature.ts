@@ -117,11 +117,16 @@ export function registerFlowExplorer(
     return { kind: 'shown', check: finding.check, steps: trace.trace.length };
   }
 
-  function endReplay(): void {
+  /** Ends the replay; `why` is told to the user when the replay ends by itself, because what it showed no longer holds. */
+  function endReplay(why?: string): void {
     const current = replaying;
     if (!current) return;
     replaying = undefined;
     current.dispose();
+    if (why) {
+      logger.info(`Counterexample replay closed: ${why}`);
+      void vscode.window.setStatusBarMessage(`ZenWave: counterexample replay closed, ${why}`, 8000);
+    }
     try { current.editor.session.setTrace(null); } catch { /* the diagram is gone with its panel */ }
     void vscode.commands.executeCommand('setContext', FLOW_CONTEXT_KEYS.replayActive, false);
   }
@@ -162,8 +167,16 @@ export function registerFlowExplorer(
     }
     endReplay();
     const replay = new Replay(finding.check, finding.flow ?? trace.start, trace.trace, finding.message);
-    const closed = editor.panel.onDidDispose(() => { if (replaying?.editor === editor) endReplay(); });
-    replaying = { replay, editor, dispose: () => closed.dispose() };
+    // A trace holds for the text it was found in and the server that found it: an edit or a restart ends the replay.
+    const uri = vscode.Uri.parse(finding.uri, true).toString();
+    const subscriptions = [
+      editor.panel.onDidDispose(() => { if (replaying?.editor === editor) endReplay(); }),
+      vscode.workspace.onDidChangeTextDocument((event) => {
+        if (event.document.uri.toString() === uri && event.contentChanges.length > 0 && replaying?.editor === editor) endReplay('the flow was edited, so the trace may no longer hold');
+      }),
+      server.onDidChange(() => { if (replaying?.editor === editor) endReplay('the language server changed, so the trace may no longer hold'); }),
+    ];
+    replaying = { replay, editor, dispose: () => { for (const subscription of subscriptions) subscription.dispose(); } };
     await vscode.commands.executeCommand('setContext', FLOW_CONTEXT_KEYS.replayActive, true);
     await editor.session.showFullDiagram();
     showStep();
