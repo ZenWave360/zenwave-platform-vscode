@@ -144,6 +144,11 @@ export const HOST_SCRIPT = `(function () {
       highlightedNodeIds: nodes.filter(function (node) {
         return node.classList.contains('eventflow-node-highlighted') || node.querySelector('.eventflow-node-highlighted') !== null;
       }).map(function (node) { return node.getAttribute('data-id'); }),
+      traceActive: !!document.querySelector('.eventflow-trace-active'),
+      traceNodeIds: nodes.filter(function (node) { return node.classList.contains('eventflow-trace-highlighted'); }).map(function (node) { return node.getAttribute('data-id'); }),
+      traceEdgeIds: Array.prototype.slice.call(document.querySelectorAll('.react-flow__edge.eventflow-trace-edge-highlighted')).map(function (edge) {
+        return edge.getAttribute('data-id') || String(edge.getAttribute('data-testid') || '').replace(/^rf__edge-/, '');
+      }),
       text: root ? String(root.innerText || root.textContent || '').slice(0, 20000) : '',
       stateKind: shown ? shown.kind : undefined,
       stateMode: shown ? shown.mode : undefined,

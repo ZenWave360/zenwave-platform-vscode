@@ -12,6 +12,7 @@ import {
   type StatePresentation,
   type ViewMode,
 } from './protocol.js';
+import type { TraceHighlight } from '../flowexplorer/trace.js';
 import { serializePositions, type Positions, type PositionsFile } from './positions.js';
 
 export interface SessionLog {
@@ -102,6 +103,8 @@ export class DiagramSession {
   /** Whether the page has been sent the last good diagram. */
   private rendered = false;
   private highlight: string | null = null;
+  /** The trace step highlighted on the diagram (FX-R13), and the banner that goes with it. */
+  private trace: { readonly highlight: TraceHighlight; readonly presentation: StatePresentation } | null = null;
   private generation = 0;
   private presented: string | undefined;
   private presentation: StatePresentation | null = null;
@@ -366,6 +369,28 @@ export class DiagramSession {
     if (this.rendered) this.post({ type: 'highlightNode', payload: { nodeId } });
   }
 
+  /** The trace step highlighted now, or `null`. */
+  get traceHighlight(): TraceHighlight | null {
+    return this.trace?.highlight ?? null;
+  }
+
+  /**
+   * Highlights a trace step on the diagram with the banner that explains it, or clears both (FX-R13). The highlight stays across
+   * a refresh of the same flow, as the page keeps it; it is sent again when the diagram is rendered again here.
+   */
+  setTrace(trace: { readonly highlight: TraceHighlight; readonly presentation: StatePresentation } | null): void {
+    this.trace = trace;
+    if (this.rendered) this.post({ type: 'setHighlight', payload: { highlight: trace?.highlight ?? null } });
+    this.present(true);
+  }
+
+  /** Leaves a variant for the full diagram, which a trace is replayed on (FX-R13). */
+  async showFullDiagram(): Promise<void> {
+    if (this.variant === null) return;
+    this.variant = null;
+    await this.refresh();
+  }
+
   /** Clicks the page's view selector through the host script. For tests; a page without a selector ignores it. */
   selectView(viewMode: ViewMode): void {
     this.post({ type: 'zenwave.host.selectView', payload: { viewMode } });
@@ -411,6 +436,7 @@ export class DiagramSession {
     this.rendered = true;
     this.post({ type: 'renderBundle', payload });
     if (this.highlight !== null) this.post({ type: 'highlightNode', payload: { nodeId: this.highlight } });
+    if (this.trace !== null) this.post({ type: 'setHighlight', payload: { highlight: this.trace.highlight } });
   }
 
   /** The page cannot be shown: says so instead of leaving a blank editor. */
@@ -430,7 +456,8 @@ export class DiagramSession {
 
   /** Sends the state to show when it changed, or always when `force` (the page may have just started listening). */
   private present(force = false): void {
-    const presentation = presentState(this.ports.fileName, this.page, this.data, this.hasDiagram && this.page.kind === 'ready');
+    // A problem with the diagram is said first; otherwise the replay's step.
+    const presentation = presentState(this.ports.fileName, this.page, this.data, this.hasDiagram && this.page.kind === 'ready') ?? this.trace?.presentation ?? null;
     const key = JSON.stringify(presentation);
     this.presentation = presentation;
     if (!force && key === this.presented) return;

@@ -1,0 +1,33 @@
+@aggregate
+@lifecycle(field: status, initial: CREATED)
+entity Order {
+    orderId String required unique
+    status OrderStatus
+}
+enum OrderStatus { CREATED, CONFIRMED, CANCELLED }
+
+@aggregate
+@lifecycle(field: status, initial: AUTHORIZED)
+entity Payment {
+    orderId String required unique
+    status PaymentStatus
+}
+enum PaymentStatus { AUTHORIZED, DECLINED, CAPTURED }
+
+input OrderInput { orderId String }
+
+service OrderService for (Order) {
+    @transition(to: CREATED)
+    placeOrder(OrderInput) Order
+    @transition(from: CREATED, to: CONFIRMED)
+    confirmOrder(OrderInput) Order
+    @transition(from: [CREATED, CONFIRMED], to: CANCELLED)
+    cancelOrder(OrderInput) Order
+}
+
+service PaymentService for (Payment) {
+    @transition(to: [AUTHORIZED, DECLINED])
+    authorizePayment(OrderInput) Payment
+    @transition(from: AUTHORIZED, to: CAPTURED)
+    capturePayment(OrderInput) Payment
+}

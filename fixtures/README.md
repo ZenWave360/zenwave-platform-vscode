@@ -17,3 +17,6 @@ valid one to hover (`orders.zdl`), and a flow with its `@zdl` model
 system to relocate there; the other ZDL files that flow annotates do not exist.
 The manifest has a domain with a subdomain for the architecture tree. The `modules/…/openapi.yml` stands in for
 the unrelated YAML the client must not send to the server.
+
+`lsp/explore/` is a flow whose cancelled branch has no `end` (`order.zfl` and its `shop.zdl`), taken from the zenwave-lsp
+wire tests: the flow explorer reports an E1 on it, which the smoke test shows as a counterexample and replays (FX-R12, FX-R13).

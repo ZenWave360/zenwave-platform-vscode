@@ -523,6 +523,31 @@
         "title": "Lock Following Preview on This File",
         "category": "ZenWave",
         "icon": "$(lock)"
+      },
+      {
+        "command": "zenwave.flow.showCounterexample",
+        "title": "Show Flow Counterexample as Sequence",
+        "category": "ZenWave"
+      },
+      {
+        "command": "zenwave.flow.replayCounterexample",
+        "title": "Replay Flow Counterexample on EventFlow",
+        "category": "ZenWave"
+      },
+      {
+        "command": "zenwave.flow.replayNext",
+        "title": "Next Counterexample Step",
+        "category": "ZenWave"
+      },
+      {
+        "command": "zenwave.flow.replayPrevious",
+        "title": "Previous Counterexample Step",
+        "category": "ZenWave"
+      },
+      {
+        "command": "zenwave.flow.replayClose",
+        "title": "Close Counterexample Replay",
+        "category": "ZenWave"
       }
     ],
     "menus": {
@@ -697,6 +722,26 @@
         {
           "command": "zenwave.preview.lockFollowing",
           "when": "activeWebviewPanelId == zenwave.previewFollowing"
+        },
+        {
+          "command": "zenwave.flow.showCounterexample",
+          "when": "editorLangId == zfl && zenwave.languageServerAvailable && 'zenwave/flowTrace' in zenwave.languageServerRequests"
+        },
+        {
+          "command": "zenwave.flow.replayCounterexample",
+          "when": "editorLangId == zfl && zenwave.languageServerAvailable && 'zenwave/flowTrace' in zenwave.languageServerRequests"
+        },
+        {
+          "command": "zenwave.flow.replayNext",
+          "when": "zenwave.flowReplayActive"
+        },
+        {
+          "command": "zenwave.flow.replayPrevious",
+          "when": "zenwave.flowReplayActive"
+        },
+        {
+          "command": "zenwave.flow.replayClose",
+          "when": "zenwave.flowReplayActive"
         }
       ],
       "editor/context": [
@@ -1162,6 +1207,21 @@
         "key": "ctrl+k v",
         "mac": "cmd+k v",
         "when": "editorTextFocus && resourceExtname =~ /^\\.(zdl|zw|zfl)$/ && !isInDiffEditor"
+      },
+      {
+        "command": "zenwave.flow.replayNext",
+        "key": "alt+]",
+        "when": "zenwave.flowReplayActive && activeCustomEditorId == zenwave.eventflow"
+      },
+      {
+        "command": "zenwave.flow.replayPrevious",
+        "key": "alt+[",
+        "when": "zenwave.flowReplayActive && activeCustomEditorId == zenwave.eventflow"
+      },
+      {
+        "command": "zenwave.flow.replayClose",
+        "key": "escape",
+        "when": "zenwave.flowReplayActive && activeCustomEditorId == zenwave.eventflow"
       }
     ]
   },
