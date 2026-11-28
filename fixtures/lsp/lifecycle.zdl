@@ -1,0 +1,31 @@
+@aggregate
+@lifecycle(field: status, initial: OPEN)
+entity Ticket {
+    title String required
+    status TicketStatus
+}
+
+enum TicketStatus {
+    OPEN, CLOSED, CANCELLED
+}
+
+input TicketInput {
+    title String
+}
+
+event TicketOpened {
+    id String
+}
+
+event TicketClosed {
+    id String
+}
+
+service Tickets for (Ticket) {
+    @transition(to: OPEN)
+    open(TicketInput) Ticket withEvents TicketOpened
+    @transition(from: OPEN, to: CLOSED)
+    close(TicketInput) Ticket withEvents TicketClosed
+    @transition(from: OPEN, to: ARCHIVED)
+    archive(TicketInput) Ticket
+}

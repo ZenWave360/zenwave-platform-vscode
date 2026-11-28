@@ -156,6 +156,15 @@ export interface PreviewRepresentation {
   readonly group?: string;
   /** The end outcome of a ZFL sequence diagram (MP-R36). */
   readonly outcome?: string;
+  /** What is wrong with the diagram, to list under it: the lifecycle warnings of a state machine (FV-R7). Absent when none. */
+  readonly problems?: readonly PreviewProblem[];
+}
+
+/** One problem under a diagram; `state` is the one it is about, when it is about one. */
+export interface PreviewProblem {
+  readonly severity: string;
+  readonly message: string;
+  readonly state?: string;
 }
 
 /** What `zenwave/preview` is asked for: the page (`docs`, the default) or one diagram per element (`diagrams`). */

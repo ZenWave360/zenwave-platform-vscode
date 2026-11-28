@@ -754,3 +754,20 @@ test('a line the server cannot give leaves the selection where it was, and the p
   assert.equal(renders().at(-1)?.selectedId, 'sequence:completed:0');
   assert.equal(session.selectRepresentation('branch:nope:0'), false, 'an id that is neither a representation nor a line is refused');
 });
+
+test('a state machine diagram carries its problems to the page, and only when it has some (FV-R7)', async () => {
+  const problems = [{ severity: 'warning', message: 'State CANCELLED of Ticket cannot be reached from OPEN.', state: 'CANCELLED' }];
+  const answer: Preview = {
+    representations: [
+      { ...diagram('state-machine:Ticket', 'Ticket', 'State Machines'), problems },
+      diagram('aggregate:Ticket', 'Ticket', 'Aggregates'),
+    ],
+    defaultRepresentationId: 'state-machine:Ticket',
+  };
+  const { session, renders } = diagramsHarness(() => answer);
+  session.receive(READY);
+  await session.setPreviewMode('diagrams');
+  const shown = renders().at(-1)?.representations ?? [];
+  assert.deepEqual(shown.find((item) => item.id === 'state-machine:Ticket')?.problems, problems);
+  assert.equal('problems' in shown.find((item) => item.id === 'aggregate:Ticket')!, false, 'a diagram with no problems carries none');
+});

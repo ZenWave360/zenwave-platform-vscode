@@ -6,3 +6,5 @@
 - Language model tools for agents in the editor: explore a flow, get its state graph, and explain a finding
   (`zenwave_exploreFlow`, `zenwave_flowStateGraph`, `zenwave_explainFlowFinding`). They are read-only, and are offered
   only when the language server has the requests.
+- The ZDL Diagrams state machine diagram lists its problems under it (unreachable states, faulty transitions), from a language
+  server that sends them.

@@ -186,6 +186,7 @@ export class PreviewSession {
         id: item.id, title: item.title, format: item.format, content: item.content,
         ...(mode === 'diagrams' && item.group !== undefined ? { group: item.group } : {}),
         ...(mode !== 'diagrams' && item.outcome !== undefined ? { outcome: item.outcome } : {}),
+        ...(item.problems !== undefined && item.problems.length > 0 ? { problems: item.problems } : {}),
       }));
       // A chosen line of the tree is not in the answer, which carries leaves only: ask for it again, so an edit keeps it (MP-R36, MP-R12).
       const chosenLine = this.selectedId !== undefined && !shown.some((item) => item.id === this.selectedId) && result.value.sequenceTree !== undefined && treeHas(result.value.sequenceTree, this.selectedId)

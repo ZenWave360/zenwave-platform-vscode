@@ -1505,6 +1505,7 @@ async function previewModels(api: LanguageServerApi, preview: PreviewApi, deskto
   await rendersWhateverItIsGiven(flow);
   if (desktop) await previewTheme(flow, model);
   await previewStates(api, preview);
+  await stateMachineDiagram(preview);
   await vscode.commands.executeCommand('workbench.action.closeAllEditors');
   await waitFor(() => editorCount(preview) === 0, 'Closing all editors left previews registered');
 }
@@ -1780,6 +1781,32 @@ async function previewTheme(flow: PreviewEditorApi, model: PreviewEditorApi): Pr
   } finally {
     await workbench.update('colorTheme', saved, vscode.ConfigurationTarget.Global);
   }
+}
+
+/** FV-R7: the state machine diagram of a ZDL aggregate, styled by the server, drawn by the bundled Mermaid, with its problems under it. */
+async function stateMachineDiagram(preview: PreviewApi): Promise<void> {
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  const uri = await fixture('lsp/lifecycle.zdl');
+  await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri), { viewColumn: vscode.ViewColumn.One, preview: false });
+  await vscode.commands.executeCommand('zenwave.preview.openZdlDiagrams', uri);
+  const editor = await waitFor(() => preview.editorsFor(uri.toString())[0], 'No ZDL Diagrams preview for the lifecycle fixture', 30000);
+  await waitFor(() => editor.session.page.kind === 'ready' ? true : undefined, 'The ZDL Diagrams page never said it loaded', 60000);
+  await waitFor(() => editor.session.selectGroup('State Machines') ? true : undefined, `The diagrams have no State Machines kind: ${editor.session.representations.map((item) => item.id).join()}`, 30000);
+  const machine = editor.session.representations.find((item) => item.id === 'state-machine:Ticket');
+  assert(machine !== undefined, `No state machine of Ticket: ${editor.session.representations.map((item) => item.id).join()}`);
+  assert(/classDef unreachable/.test(machine.content) && /⚠/.test(machine.content), `The state machine is not the styled one: ${machine.content}`);
+  assert((machine.problems ?? []).length > 0, 'The server listed no problems for a lifecycle with an unreachable state and a faulty transition');
+  const probe = await waitFor(async () => {
+    const answer = await editor.probe().catch(() => undefined);
+    return answer && answer.renderedId === 'state-machine:Ticket' && answer.content.diagrams.drawn === 1 && answer.content.problems.length > 0 ? answer : undefined;
+  }, 'The state machine diagram was not drawn with its problems', 60000);
+  assert(probe.content.diagrams.failed === 0 && probe.cspViolations.length === 0, `The styled state diagram failed: ${JSON.stringify(probe.content.diagrams)} ${probe.cspViolations.join('; ')}`);
+  assert(probe.content.diagramColours[0]?.kind === 'stateDiagram', `Not a state diagram: ${probe.content.diagramColours[0]?.kind}`);
+  assert(probe.content.problems.map((problem) => problem.message).join('\n') === (machine.problems ?? []).map((problem) => problem.message).join('\n'),
+    `The page lists ${JSON.stringify(probe.content.problems)} for ${JSON.stringify(machine.problems)}`);
+  const text = probe.text ?? '';
+  assert(text.includes(String.fromCharCode(0x26A0)), `The faulty transition mark is not drawn: ${text}`);
+  console.log(`PASS: the styled state machine diagram draws in the bundled Mermaid and lists its ${probe.content.problems.length} problems under it: ${probe.content.problems.map((problem) => problem.message).join(' | ')}`);
 }
 
 /** 005/7.14, MP-R8, 005/5.4: with the server stopped, or a document it cannot read, the preview explains; Mermaid is not loaded for it. */

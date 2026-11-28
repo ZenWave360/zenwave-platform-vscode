@@ -193,7 +193,7 @@ async function draw(): Promise<void> {
   const current = payload.representations.find((item) => item.id === payload!.selectedId);
   if (!current) return;
   const theme = currentTheme();
-  const hash = contentHash(current.content);
+  const hash = contentHash(current.content + problemsKey(current));
   if (drawn && drawn.id === current.id && drawn.hash === hash && drawn.theme === theme) return;
   const token = ++renderToken;
   const sameDiagram = drawn?.id === current.id;
@@ -218,7 +218,36 @@ async function draw(): Promise<void> {
     failed(current, error);
     return;
   }
-  swapIn(diagramBox(current.content, svg), current.id, hash, theme, sameDiagram);
+  const box = diagramBox(current.content, svg);
+  const problems = problemList(current);
+  swapIn(problems ? fragmentOf(box, problems) : box, current.id, hash, theme, sameDiagram);
+}
+
+function problemsKey(current: PageRepresentation): string {
+  return current.problems && current.problems.length > 0 ? JSON.stringify(current.problems) : '';
+}
+
+function fragmentOf(...nodes: Node[]): DocumentFragment {
+  const fragment = document.createDocumentFragment();
+  fragment.append(...nodes);
+  return fragment;
+}
+
+/** The problems the server lists under a diagram (FV-R7), one item each, a warning marked as one; null when there are none. */
+function problemList(current: PageRepresentation): HTMLElement | null {
+  if (!current.problems || current.problems.length === 0) return null;
+  const list = document.createElement('ul');
+  list.className = 'zw-problems';
+  list.setAttribute('aria-label', 'Problems');
+  for (const problem of current.problems) {
+    const item = document.createElement('li');
+    item.className = `zw-problem zw-problem-${problem.severity}`;
+    item.dataset.severity = problem.severity;
+    if (problem.state) item.dataset.state = problem.state;
+    item.textContent = problem.message;
+    list.appendChild(item);
+  }
+  return list;
 }
 
 /** One diagram, drawn off the page: Mermaid renders into a scratch element it removes again, and the result is returned. */
@@ -461,6 +490,7 @@ function contentProbe(): PreviewContentProbe {
     // The diagrams are Mermaid's own SVG, which carries styles of its own; the content around them must carry none of these.
     hostile: all('script, iframe, frame, object, embed, form, style, link, meta, base, [onclick], [onerror], [onload], [onmouseover], [style]').filter((element) => !element.closest('svg')).length,
     diagrams: { drawn: all('.zw-diagram svg').length, failed: all('.zw-diagram-error').length },
+    problems: all('.zw-problems > li').map((item) => ({ severity: (item as HTMLElement).dataset.severity ?? '', message: item.textContent ?? '', state: (item as HTMLElement).dataset.state })),
     copyMermaidSources: all('.zw-copy-mermaid').map((button) => (button as HTMLButtonElement & { mermaidSource?: string }).mermaidSource ?? ''),
     fragments,
     unresolved: fragments.filter((href) => anchorTarget(anchorName(href)) === undefined),

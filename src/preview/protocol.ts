@@ -54,6 +54,15 @@ export interface PageRepresentation {
   readonly group?: string;
   /** The end outcome of a ZFL sequence diagram (MP-R36); the selector groups by it. */
   readonly outcome?: string;
+  /** The problems the server lists under the diagram (FV-R7): the lifecycle warnings of a state machine. Absent when none. */
+  readonly problems?: readonly PageProblem[];
+}
+
+/** One problem under a diagram. `severity` is the server's word, `state` the state it is about. */
+export interface PageProblem {
+  readonly severity: string;
+  readonly message: string;
+  readonly state?: string;
 }
 
 /** A short fingerprint of a representation's content, so the page and a test can say which content is drawn without carrying it. */
@@ -98,6 +107,8 @@ export interface PreviewContentProbe {
   /** Elements that must never survive sanitising: script, frame, form, style, link, event handler attributes. */
   readonly hostile: number;
   readonly diagrams: { readonly drawn: number; readonly failed: number };
+  /** The problems listed under the diagram (FV-R7), in order. */
+  readonly problems: readonly { readonly severity: string; readonly message: string; readonly state: string | undefined }[];
   /** One source per Copy as Mermaid button, in page order. */
   readonly copyMermaidSources: readonly string[];
   /** Links inside the page, and those with no element carrying their anchor. */
