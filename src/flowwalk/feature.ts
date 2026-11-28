@@ -129,7 +129,14 @@ export function registerFlowWalk(context: vscode.ExtensionContext, server: Langu
     invalidated,
     vscode.languages.registerInlayHintsProvider({ language: 'zfl' }, provider),
     vscode.workspace.onDidChangeTextDocument((event) => { if (event.contentChanges.length > 0 && isZfl(event.document.uri)) invalidate(event.document.uri.toString()); }),
-    vscode.workspace.onDidCloseTextDocument((document) => walks.delete(document.uri.toString())),
+    vscode.workspace.onDidCloseTextDocument((document) => {
+      const uri = document.uri.toString();
+      walks.delete(uri);
+      pending.delete(uri);
+      // The URI's count goes, folded into the shared one so that no generation is ever seen twice: an answer still in flight is dropped.
+      const own = generations.get(uri);
+      if (own !== undefined) { generations.delete(uri); everything += own + 1; }
+    }),
     // A ZDL a flow links changes what its walk says, and which flows link it is the server's to know: every walk is stale.
     vscode.workspace.onDidChangeTextDocument((event) => { if (event.contentChanges.length > 0 && isZdl(event.document)) invalidate(); }),
     vscode.workspace.onDidSaveTextDocument((document) => { if (isZdl(document)) invalidate(); }),

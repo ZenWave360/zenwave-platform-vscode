@@ -342,7 +342,7 @@ function readFlowWalkFinding(value: unknown): FlowWalkFinding | undefined {
   if (!isObject(value) || typeof value.check !== 'string' || typeof value.severity !== 'string' || typeof value.message !== 'string') return undefined;
   return {
     check: value.check, severity: value.severity, message: value.message,
-    ...maybe('line', typeof value.line === 'number' ? value.line : undefined),
+    ...maybe('line', isLine(value.line) ? value.line : undefined),
     ...maybe('member', typeof value.member === 'string' ? value.member : undefined),
     ...maybe('command', typeof value.command === 'string' ? value.command : undefined),
     states: strings(value.states) ?? [],
@@ -364,8 +364,13 @@ function readFlowWalkEndMember(value: unknown): FlowWalkEndMember | undefined {
   return { member: value.member, expected, atRest, reachesExpected: value.reachesExpected, failingVariants };
 }
 
+/** A 1-based source line: a positive whole number. */
+function isLine(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
+}
+
 function readFlowWalkEndLine(value: unknown): FlowWalkEndLine | undefined {
-  if (!isObject(value) || typeof value.line !== 'number' || typeof value.outcome !== 'string' || !Array.isArray(value.members)) return undefined;
+  if (!isObject(value) || !isLine(value.line) || typeof value.outcome !== 'string' || !Array.isArray(value.members)) return undefined;
   return { line: value.line, outcome: value.outcome, members: value.members.flatMap((item) => readFlowWalkEndMember(item) ?? []) };
 }
 

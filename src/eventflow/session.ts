@@ -188,6 +188,8 @@ export class DiagramSession {
     this.present();
   }
 
+  private marksAsked = 0;
+
   /** The walk of the flow may have changed (a ZDL it links, the server): asks again for the diagram on screen. */
   async remark(): Promise<void> {
     if (this.disposed || !this.lastGood) return;
@@ -196,6 +198,8 @@ export class DiagramSession {
 
   /** Asks what fails in the walk of the flow and tells the page; what the server cannot say clears them. Applied only if no newer refresh began meanwhile. */
   private async refreshMarks(generation: number): Promise<void> {
+    // Two walks of one graph (a remark while another is in flight) share its generation: only the last asked is applied.
+    const asked = ++this.marksAsked;
     const ask = this.ports.variantMarks;
     if (!ask) return;
     let marks: Readonly<Record<string, readonly string[]>> | undefined;
@@ -204,7 +208,7 @@ export class DiagramSession {
     } catch (error) {
       this.ports.log.debug(`EventFlow diagram for ${this.ports.fileName}: no variant marks: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (this.disposed || generation !== this.generation) return;
+    if (this.disposed || generation !== this.generation || asked !== this.marksAsked) return;
     this.marks = marks;
     if (this.rendered) this.postMarks();
   }

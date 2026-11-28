@@ -220,6 +220,8 @@ export class PreviewSession {
     this.updateMarkdownContext();
   }
 
+  private marksAsked = 0;
+
   /** The walk of the flow may have changed (a ZDL it links, the server): asks again for the diagram on screen. */
   async remark(): Promise<void> {
     if (this.disposed || this.mode === 'diagrams' || this.selectedId === undefined) return;
@@ -228,6 +230,8 @@ export class PreviewSession {
 
   /** What fails in the walk of the flow, for the selector's tree; the page is drawn again only when it changed. Applied only if no newer request began meanwhile. */
   private async refreshMarks(generation: number): Promise<void> {
+    // Two walks of one graph (a remark while another is in flight) share its generation: only the last asked is applied.
+    const asked = ++this.marksAsked;
     const ask = this.ports.variantMarks;
     if (!ask || !this.ports.hasRenderMode) return;
     let marks: Readonly<Record<string, readonly string[]>> | undefined;
@@ -236,7 +240,7 @@ export class PreviewSession {
     } catch (error) {
       this.ports.log.debug(`Preview of ${this.ports.fileName}: no variant marks: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (this.disposed || this.again || generation !== this.generation) return;
+    if (this.disposed || this.again || generation !== this.generation || asked !== this.marksAsked) return;
     if (JSON.stringify(marks ?? {}) === JSON.stringify(this.marks ?? {})) return;
     this.marks = marks;
     this.renderIfReady();

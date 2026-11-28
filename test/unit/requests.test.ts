@@ -70,6 +70,7 @@ test('flowWalk skips malformed entries and treats line, member and command as op
     flow: 'OrderFlow',
     variants: [
       { variantId: 'v1', title: 'one', failing: true, boundReached: false, findings: [good, { ...good, line: 4, member: 'Payment', command: 'capture' }, { check: 1 }, 'x', null] },
+      { variantId: 'v3', title: 'three', failing: true, boundReached: false, findings: [{ ...good, line: 2.5 }] },
       { variantId: 'v2', title: 'two', failing: false },
       { title: 'no id' },
       7,
@@ -82,6 +83,8 @@ test('flowWalk skips malformed entries and treats line, member and command as op
         null,
       ] },
       { line: 'six', outcome: 'x', members: [] },
+      { line: 1.5, outcome: 'x', members: [] },
+      { line: 0, outcome: 'x', members: [] },
       { line: 7, outcome: 'cancelled', members: 'none' },
       [],
     ],
@@ -90,7 +93,8 @@ test('flowWalk skips malformed entries and treats line, member and command as op
   const result = await requests.flowWalk('file:///w/a.zfl');
   assert.equal(result.kind, 'ok');
   if (result.kind !== 'ok') return;
-  assert.deepEqual(result.value.variants.map((variant) => [variant.variantId, variant.findings.length]), [['v1', 2], ['v2', 0]]);
+  assert.deepEqual(result.value.variants.map((variant) => [variant.variantId, variant.findings.length]), [['v1', 2], ['v3', 1], ['v2', 0]]);
+  assert.equal('line' in result.value.variants[1]!.findings[0]!, false, 'a line that is not a whole number is dropped');
   assert.deepEqual(result.value.variants[0]!.findings[0], { ...good });
   assert.equal('line' in result.value.variants[0]!.findings[0]!, false, 'an unknown line is absent');
   assert.deepEqual(result.value.variants[0]!.findings[1], { ...good, line: 4, member: 'Payment', command: 'capture' });
