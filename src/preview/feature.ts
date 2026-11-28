@@ -118,6 +118,7 @@ class PreviewEditor implements PreviewEditorApi, vscode.Disposable {
         if (document.uri.toString() === this.documentUri && !this.disposed) void this.keepOpen();
       }),
       deps.server.onDidChange(() => this.refresher.request(SWITCH_DELAY_MS)),
+      ...(deps.walk ? [deps.walk.onDidInvalidate((uri) => { if (uri === undefined || uri === this.documentUri) void this.session.remark(); })] : []),
     );
     this.watchFile();
 

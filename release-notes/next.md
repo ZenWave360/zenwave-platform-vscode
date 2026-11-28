@@ -12,4 +12,5 @@
   state, ends with a cross in the EventFlow variant dropdown and in the Sequence Diagrams selector, a line shows how many of its
   variants fail (`authorized (14, 3 ✗)`), and the tooltip lists the findings. Each `end` line with expected states shows an inlay
   hint per member (`Payment: VOIDED ✓`, `Payment: expected CAPTURED, reaches VOIDED ✗ (2 variants)`). They need a language server
-  that has `zenwave/flowWalk`.
+  that has `zenwave/flowWalk`. The marks go with each new diagram and come back only from the walk of that diagram, a change in a ZDL a flow
+  links refreshes them, and in a document with several flows every flow's `end` lines get hints.

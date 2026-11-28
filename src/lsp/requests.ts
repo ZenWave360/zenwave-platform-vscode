@@ -228,9 +228,10 @@ export interface FlowWalkFinding {
   readonly check: string;
   readonly severity: string;
   readonly message: string;
-  readonly line: number | null;
-  readonly member: string | null;
-  readonly command: string | null;
+  /** 1-based; absent when unknown. */
+  readonly line?: number;
+  readonly member?: string;
+  readonly command?: string;
   readonly states: readonly string[];
 }
 
@@ -334,6 +335,49 @@ function flowParams(uri: string, params: FlowExplorerParams): Record<string, unk
 
 const isArray = (value: unknown): boolean => Array.isArray(value);
 
+const strings = (value: unknown): string[] | undefined => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : undefined;
+const maybe = <T>(key: string, value: T | undefined): Record<string, T> => value === undefined ? {} : { [key]: value };
+
+function readFlowWalkFinding(value: unknown): FlowWalkFinding | undefined {
+  if (!isObject(value) || typeof value.check !== 'string' || typeof value.severity !== 'string' || typeof value.message !== 'string') return undefined;
+  return {
+    check: value.check, severity: value.severity, message: value.message,
+    ...maybe('line', typeof value.line === 'number' ? value.line : undefined),
+    ...maybe('member', typeof value.member === 'string' ? value.member : undefined),
+    ...maybe('command', typeof value.command === 'string' ? value.command : undefined),
+    states: strings(value.states) ?? [],
+  };
+}
+
+function readFlowWalkVariant(value: unknown): FlowWalkVariant | undefined {
+  if (!isObject(value) || typeof value.variantId !== 'string' || typeof value.title !== 'string') return undefined;
+  const findings = Array.isArray(value.findings) ? value.findings.flatMap((item) => readFlowWalkFinding(item) ?? []) : [];
+  return { variantId: value.variantId, title: value.title, failing: value.failing === true, findings, boundReached: value.boundReached === true };
+}
+
+function readFlowWalkEndMember(value: unknown): FlowWalkEndMember | undefined {
+  if (!isObject(value) || typeof value.member !== 'string') return undefined;
+  const expected = strings(value.expected);
+  const atRest = strings(value.atRest);
+  const failingVariants = strings(value.failingVariants);
+  if (!expected || !atRest || !failingVariants || typeof value.reachesExpected !== 'boolean') return undefined;
+  return { member: value.member, expected, atRest, reachesExpected: value.reachesExpected, failingVariants };
+}
+
+function readFlowWalkEndLine(value: unknown): FlowWalkEndLine | undefined {
+  if (!isObject(value) || typeof value.line !== 'number' || typeof value.outcome !== 'string' || !Array.isArray(value.members)) return undefined;
+  return { line: value.line, outcome: value.outcome, members: value.members.flatMap((item) => readFlowWalkEndMember(item) ?? []) };
+}
+
+/** The walk of an answer already known to have a flow name and the two lists; what is wrong inside them is skipped, not thrown. */
+function readFlowWalk(value: Record<string, unknown>): FlowWalk {
+  return {
+    flow: value.flow as string,
+    variants: (value.variants as unknown[]).flatMap((item) => readFlowWalkVariant(item) ?? []),
+    endLines: (value.endLines as unknown[]).flatMap((item) => readFlowWalkEndLine(item) ?? []),
+  };
+}
+
 /** One typed method per request. Every method answers with the four-way result, never throws. */
 export class ZenwaveRequests {
   constructor(private readonly issuer: RequestIssuer) {}
@@ -394,11 +438,12 @@ export class ZenwaveRequests {
       (value) => isObject(value) && typeof value.flow === 'string' && Array.isArray(value.starts));
   }
 
-  /** The lifecycle walk of a flow (FV-R8, FV-R9); `flow` is required when the document has several. */
+  /** The lifecycle walk of a flow (FV-R8, FV-R9); without `flow`, the first flow of the document. Entries of the answer that are malformed are left out. */
   async flowWalk(uri: string, flow?: string): Promise<RequestResult<FlowWalk>> {
-    return expect(ZENWAVE_REQUESTS.flowWalk,
+    const result = expect<FlowWalk>(ZENWAVE_REQUESTS.flowWalk,
       await this.issuer.request(ZENWAVE_REQUESTS.flowWalk, { textDocument: { uri }, ...(flow === undefined ? {} : { flow }) }),
       (value) => isObject(value) && typeof value.flow === 'string' && Array.isArray(value.variants) && Array.isArray(value.endLines));
+    return result.kind === 'ok' ? { kind: 'ok', value: readFlowWalk(result.value as unknown as Record<string, unknown>) } : result;
   }
 
   /** The state graph of one start (FX-R11). Passed on as the server built it: the graph is not read here. */

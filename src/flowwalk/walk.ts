@@ -49,3 +49,25 @@ export function endHints(walk: FlowWalk): EndHint[] {
   const titles = new Map(walk.variants.map((variant) => [variant.variantId, variant.title] as const));
   return walk.endLines.flatMap((line) => line.members.filter((member) => member.expected.length > 0).map((member) => hintOf(line, member, titles)));
 }
+
+/** A flow of a ZFL document: its name and the 1-based lines from its `flow` line to the line before the next one. */
+export interface FlowRange {
+  readonly name: string;
+  readonly from: number;
+  readonly to: number;
+}
+
+/** The flows a document declares, in order, found by their `flow <Name>` lines. The server decides what a flow is; this only sorts hints by flow. */
+export function flowRanges(text: string): FlowRange[] {
+  const starts: { name: string; from: number }[] = [];
+  text.split(/\r?\n/).forEach((line, index) => {
+    const match = /^\s*flow\s+([A-Za-z_][\w.-]*)/.exec(line);
+    if (match) starts.push({ name: match[1]!, from: index + 1 });
+  });
+  return starts.map((start, index) => ({ ...start, to: index + 1 < starts.length ? starts[index + 1]!.from - 1 : Number.MAX_SAFE_INTEGER }));
+}
+
+/** The hints on the lines of one flow. */
+export function within(hints: readonly EndHint[], range: FlowRange): EndHint[] {
+  return hints.filter((hint) => hint.line >= range.from && hint.line <= range.to);
+}

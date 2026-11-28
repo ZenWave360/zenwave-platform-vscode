@@ -36,7 +36,7 @@ const SEPARATE: Preview = {
   defaultRepresentationId: 'sequence:completed:0',
 };
 
-function harness(answer: (mode: SequenceRenderMode | undefined) => RequestResult<Preview> | Promise<RequestResult<Preview>>, options: { hasRenderMode?: boolean; uri?: string; fileName?: string } = {}, lines?: (id: string) => RequestResult<Preview> | undefined) {
+function harness(answer: (mode: SequenceRenderMode | undefined) => RequestResult<Preview> | Promise<RequestResult<Preview>>, options: { hasRenderMode?: boolean; uri?: string; fileName?: string; marks?: () => Promise<Readonly<Record<string, readonly string[]>> | undefined> } = {}, lines?: (id: string) => RequestResult<Preview> | undefined) {
   const posted: OutboundMessage[] = [];
   const asked: (SequenceRenderMode | undefined)[] = [];
   const treeAsked: (boolean | undefined)[] = [];
@@ -48,6 +48,7 @@ function harness(answer: (mode: SequenceRenderMode | undefined) => RequestResult
     documentUri: options.uri ?? ZFL,
     fileName: options.fileName ?? 'checkout.zfl',
     hasRenderMode: options.hasRenderMode ?? true,
+    ...(options.marks ? { variantMarks: options.marks } : {}),
     preview: async (_uri, mode, _previewMode, tree, representationId) => {
       asked.push(mode); treeAsked.push(tree); lineAsked.push(representationId);
       return representationId === undefined ? answer(mode) : (lines?.(representationId) ?? failure('unsupportedDocument'));
@@ -770,4 +771,33 @@ test('a state machine diagram carries its problems to the page, and only when it
   const shown = renders().at(-1)?.representations ?? [];
   assert.deepEqual(shown.find((item) => item.id === 'state-machine:Ticket')?.problems, problems);
   assert.equal('problems' in shown.find((item) => item.id === 'aggregate:Ticket')!, false, 'a diagram with no problems carries none');
+});
+
+test('the marks of the previous walk are not drawn again with a new answer; only marks asked for it are (FV-R8)', async () => {
+  const walk = { marks: { 'sequence:completed:1': ['Payment ends CAPTURED'] } as Readonly<Record<string, readonly string[]>> | undefined };
+  const { session, renders } = harness(() => ok(SEPARATE), { marks: async () => walk.marks });
+  session.receive(READY);
+  await session.refresh();
+  assert.deepEqual(renders().at(-1)?.variantMarks, walk.marks);
+  const before = renders().length;
+
+  // The next answer is drawn without marks, and the walk that cannot say leaves none.
+  walk.marks = undefined;
+  await session.refresh();
+  assert.ok(renders().length > before);
+  assert.equal(renders().at(-1)?.variantMarks, undefined, 'no stale marks when the walk cannot say');
+
+  // A walk asked for an answer that a newer request overtook is not applied.
+  const resolvers: ((marks: Readonly<Record<string, readonly string[]>>) => void)[] = [];
+  const slow = harness(() => ok(SEPARATE), { marks: () => new Promise((resolve) => { if (resolvers.length >= 1) resolve({ 'sequence:completed:1': ['x'] }); else resolvers.push(resolve); }) });
+  slow.session.receive(READY);
+  const first = slow.session.refresh();
+  await settle();
+  const second = slow.session.refresh();
+  await settle();
+  resolvers[0]!({ 'sequence:completed:1': ['stale'] });
+  await Promise.all([first, second]);
+  await settle();
+  assert.ok(resolvers.length >= 1);
+  assert.deepEqual(slow.renders().at(-1)?.variantMarks, { 'sequence:completed:1': ['x'] });
 });

@@ -64,6 +64,39 @@ test('flowWalk sends the document, and the flow only when given (FV-R8, FV-R9)',
   assert.equal((await bad.requests.flowWalk('file:///w/a.zfl')).kind, 'failed');
 });
 
+test('flowWalk skips malformed entries and treats line, member and command as optional (FV-R8, FV-R9)', async () => {
+  const good = { check: 'end-state-not-expected', severity: 'warning', message: 'Payment ends CAPTURED', states: ['CAPTURED'] };
+  const raw = {
+    flow: 'OrderFlow',
+    variants: [
+      { variantId: 'v1', title: 'one', failing: true, boundReached: false, findings: [good, { ...good, line: 4, member: 'Payment', command: 'capture' }, { check: 1 }, 'x', null] },
+      { variantId: 'v2', title: 'two', failing: false },
+      { title: 'no id' },
+      7,
+    ],
+    endLines: [
+      { line: 5, outcome: 'completed', members: [
+        { member: 'Payment', expected: ['A'], atRest: ['B', 3], reachesExpected: false, failingVariants: ['v1'] },
+        { member: 'Order', expected: 'CONFIRMED', atRest: [], reachesExpected: true, failingVariants: [] },
+        { member: 'Shipment', expected: [], atRest: [], failingVariants: [] },
+        null,
+      ] },
+      { line: 'six', outcome: 'x', members: [] },
+      { line: 7, outcome: 'cancelled', members: 'none' },
+      [],
+    ],
+  };
+  const { requests } = issuer(() => ({ kind: 'ok', value: raw }));
+  const result = await requests.flowWalk('file:///w/a.zfl');
+  assert.equal(result.kind, 'ok');
+  if (result.kind !== 'ok') return;
+  assert.deepEqual(result.value.variants.map((variant) => [variant.variantId, variant.findings.length]), [['v1', 2], ['v2', 0]]);
+  assert.deepEqual(result.value.variants[0]!.findings[0], { ...good });
+  assert.equal('line' in result.value.variants[0]!.findings[0]!, false, 'an unknown line is absent');
+  assert.deepEqual(result.value.variants[0]!.findings[1], { ...good, line: 4, member: 'Payment', command: 'capture' });
+  assert.deepEqual(result.value.endLines, [{ line: 5, outcome: 'completed', members: [{ member: 'Payment', expected: ['A'], atRest: ['B'], reachesExpected: false, failingVariants: ['v1'] }] }]);
+});
+
 test('conceptAt sends the cursor position and normalizes several, truncated, empty, and no-architecture answers', async () => {
   const first = { id: 'architecture://orders', kind: 'service', name: 'Orders', identityOrigin: 'manifest' };
   const second = { id: 'architecture://orders/create', kind: 'command', name: 'Create Order', identityOrigin: 'model' };

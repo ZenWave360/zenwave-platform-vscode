@@ -149,6 +149,8 @@ class EventFlowEditor implements EventFlowEditorApi, vscode.Disposable {
         this.session.invalidateRefresh();
         this.refresher.request(SWITCH_DELAY_MS);
       }),
+      // A ZDL the flow links changed: the diagram is the same but the walk may not be (FV-R8).
+      ...(deps.walk ? [deps.walk.onDidInvalidate((uri) => { if (uri === undefined || uri === this.documentUri) void this.session.remark(); })] : []),
     );
     // A change on disk (a branch switch, another tool) reaches an open text document as a change event; the
     // watcher covers a document whose text model VS Code has not loaded yet.

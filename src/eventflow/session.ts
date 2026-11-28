@@ -107,6 +107,8 @@ export class DiagramSession {
   private highlight: string | null = null;
   /** What the server said fails (FV-R8), sent again whenever the diagram is rendered again. */
   private marks: Readonly<Record<string, readonly string[]>> | undefined;
+  /** Whether the page may hold marks that a clear has to take away. */
+  private marksShown = false;
   /** The trace step highlighted on the diagram (FX-R13), and the banner that goes with it. */
   private trace: { readonly highlight: TraceHighlight; readonly presentation: StatePresentation } | null = null;
   private generation = 0;
@@ -178,13 +180,21 @@ export class DiagramSession {
       this.lastGood = result.value;
       this.lastSaved = saved && { exists: saved.exists, ...savedAnswer(saved.sent, result.value) };
       this.rendered = false;
+      // The marks belong to the walk of the previous graph; variant ids can be reused for other paths. They are cleared with this render and come back only from the walk asked for this one.
+      this.marks = undefined;
       this.renderIfReady();
       void this.refreshMarks(generation);
     }
     this.present();
   }
 
-  /** Asks what fails in the walk of the flow and tells the page; what the server cannot say is left as it was. */
+  /** The walk of the flow may have changed (a ZDL it links, the server): asks again for the diagram on screen. */
+  async remark(): Promise<void> {
+    if (this.disposed || !this.lastGood) return;
+    await this.refreshMarks(this.generation);
+  }
+
+  /** Asks what fails in the walk of the flow and tells the page; what the server cannot say clears them. Applied only if no newer refresh began meanwhile. */
   private async refreshMarks(generation: number): Promise<void> {
     const ask = this.ports.variantMarks;
     if (!ask) return;
@@ -194,9 +204,16 @@ export class DiagramSession {
     } catch (error) {
       this.ports.log.debug(`EventFlow diagram for ${this.ports.fileName}: no variant marks: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (this.disposed || generation !== this.generation || marks === undefined) return;
+    if (this.disposed || generation !== this.generation) return;
     this.marks = marks;
-    if (this.rendered) this.post({ type: 'setVariantMarks', payload: { marks } });
+    if (this.rendered) this.postMarks();
+  }
+
+  /** Tells the page the marks, or takes away those it has when there are none. */
+  private postMarks(): void {
+    if (this.marks === undefined && !this.marksShown) return;
+    this.marksShown = this.marks !== undefined;
+    this.post({ type: 'setVariantMarks', payload: { marks: this.marks ?? null } });
   }
 
   private async askServer(withVariants: boolean, file: PositionsFile | undefined, lanes: Lanes): Promise<{ result: RequestResult<EventFlowViews>; saved?: { exists: boolean; sent: boolean } }> {
@@ -462,7 +479,7 @@ export class DiagramSession {
     this.post({ type: 'renderBundle', payload });
     if (this.highlight !== null) this.post({ type: 'highlightNode', payload: { nodeId: this.highlight } });
     if (this.trace !== null) this.post({ type: 'setHighlight', payload: { highlight: this.trace.highlight } });
-    if (this.marks !== undefined) this.post({ type: 'setVariantMarks', payload: { marks: this.marks } });
+    this.postMarks();
   }
 
   /** The page cannot be shown: says so instead of leaving a blank editor. */

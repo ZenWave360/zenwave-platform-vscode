@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { FlowWalk, FlowWalkFinding } from '../../src/lsp/requests.js';
-import { endHints, variantMarks } from '../../src/flowwalk/walk.js';
+import { endHints, flowRanges, variantMarks, within } from '../../src/flowwalk/walk.js';
 
-const finding = (message: string, severity = 'warning'): FlowWalkFinding => ({ check: 'end-state-not-expected', severity, message, line: 3, member: 'Payment', command: null, states: [] });
+const finding = (message: string, severity = 'warning'): FlowWalkFinding => ({ check: 'end-state-not-expected', severity, message, line: 3, member: 'Payment', states: [] });
 
 const walk: FlowWalk = {
   flow: 'OrderFlow',
@@ -53,4 +53,17 @@ test('hovering a failing hint lists the titles of the failing variants (FV-R9)',
 
 test('a flow with no view has nothing to show', () => {
   assert.deepEqual(endHints({ flow: 'F', variants: [], endLines: [] }), []);
+});
+
+test('the flows of a document are found by their flow lines, and a flow keeps only the hints on its own lines (FV-R9)', () => {
+  const text = ['systems {}', 'flow First {', '  end a', '}', '', '  flow Second {', '  end b', '}'].join('\r\n');
+  const ranges = flowRanges(text);
+  assert.deepEqual(ranges.map((range) => [range.name, range.from]), [['First', 2], ['Second', 6]]);
+  assert.deepEqual(flowRanges('systems {}'), []);
+  const hints = endHints({ ...walk, endLines: [
+    { line: 3, outcome: 'a', members: [{ member: 'Order', expected: ['X'], atRest: ['X'], reachesExpected: true, failingVariants: [] }] },
+    { line: 7, outcome: 'b', members: [{ member: 'Order', expected: ['Y'], atRest: ['Y'], reachesExpected: true, failingVariants: [] }] },
+  ] });
+  assert.deepEqual(within(hints, ranges[0]!).map((hint) => hint.line), [3]);
+  assert.deepEqual(within(hints, ranges[1]!).map((hint) => hint.line), [7]);
 });

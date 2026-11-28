@@ -305,6 +305,55 @@ test('the failing variants the walk found are sent after the diagram, again with
   assert.deepEqual(ofType('setVariantMarks').at(-1)?.payload.marks, {}, 'a flow that is right clears them');
 });
 
+test('marks are cleared with each new graph, and only the walk asked for that graph is applied (FV-R8)', async () => {
+  const { session, ofType, walk } = harness(() => ({ kind: 'ok', value: { flowGraph: {}, serviceGraph: {} } }), undefined, URI, true);
+  session.receive(READY);
+  walk.marks = { 'sequence:completed:1': ['Payment ends CAPTURED'] };
+  await session.refresh();
+  await settle();
+  assert.deepEqual(session.variantMarks, walk.marks);
+
+  // A new graph whose walk cannot say: the old marks go from the page and are not kept for later renders.
+  walk.marks = undefined;
+  session.invalidateRefresh();
+  await session.refresh();
+  await settle();
+  assert.equal(session.variantMarks, undefined);
+  assert.equal(ofType('setVariantMarks').at(-1)?.payload.marks, null, 'the page is told to clear them');
+  const told = ofType('setVariantMarks').length;
+  session.invalidateRefresh();
+  await session.refresh();
+  await settle();
+  assert.equal(ofType('setVariantMarks').length, told, 'nothing to clear twice');
+
+  // The walk is asked again without a new graph (a ZDL changed): remark replaces the marks, and clears them when the walk cannot say.
+  walk.marks = { 'sequence:completed:2': ['now'] };
+  await session.remark();
+  assert.deepEqual(session.variantMarks, walk.marks);
+  walk.marks = undefined;
+  await session.remark();
+  assert.equal(session.variantMarks, undefined);
+  assert.equal(ofType('setVariantMarks').at(-1)?.payload.marks, null);
+});
+
+test('the walk of a graph that a newer one overtook is not applied (FV-R8)', async () => {
+  const resolvers: ((marks: Readonly<Record<string, readonly string[]>>) => void)[] = [];
+  const { session, walk } = harness(() => ({ kind: 'ok', value: { flowGraph: {}, serviceGraph: {} } }), undefined, URI, true);
+  void walk;
+  (session as unknown as { ports: { variantMarks: () => Promise<Readonly<Record<string, readonly string[]>>> } }).ports.variantMarks = () => new Promise((resolve) => { resolvers.push(resolve); });
+  session.receive(READY);
+  await session.refresh();
+  await settle();
+  session.invalidateRefresh();
+  await session.refresh();
+  await settle();
+  assert.equal(resolvers.length, 2);
+  resolvers[1]!({ 'sequence:completed:1': ['new'] });
+  resolvers[0]!({ 'sequence:completed:1': ['old'] });
+  await settle();
+  assert.deepEqual(session.variantMarks, { 'sequence:completed:1': ['new'] });
+});
+
 test('the page can run only the actions the editor is offering', async () => {
   const { session, commands } = harness(() => ({ kind: 'no-server', reason: 'off' }));
   session.receive(READY);

@@ -211,6 +211,8 @@ export class PreviewSession {
         }
         this.selectedId = choice.id;
       }
+      // The marks are those of the previous walk: variant ids can be reused for other paths, so none are drawn until this one answers.
+      this.marks = undefined;
       this.renderIfReady();
       if (mode !== 'diagrams') await this.refreshMarks(generation);
     }
@@ -218,7 +220,13 @@ export class PreviewSession {
     this.updateMarkdownContext();
   }
 
-  /** What fails in the walk of the flow, for the selector's tree; the page is drawn again only when it changed. */
+  /** The walk of the flow may have changed (a ZDL it links, the server): asks again for the diagram on screen. */
+  async remark(): Promise<void> {
+    if (this.disposed || this.mode === 'diagrams' || this.selectedId === undefined) return;
+    await this.refreshMarks(this.generation);
+  }
+
+  /** What fails in the walk of the flow, for the selector's tree; the page is drawn again only when it changed. Applied only if no newer request began meanwhile. */
   private async refreshMarks(generation: number): Promise<void> {
     const ask = this.ports.variantMarks;
     if (!ask || !this.ports.hasRenderMode) return;
@@ -228,8 +236,8 @@ export class PreviewSession {
     } catch (error) {
       this.ports.log.debug(`Preview of ${this.ports.fileName}: no variant marks: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (this.disposed || generation !== this.generation || marks === undefined) return;
-    if (JSON.stringify(marks) === JSON.stringify(this.marks ?? {})) return;
+    if (this.disposed || this.again || generation !== this.generation) return;
+    if (JSON.stringify(marks ?? {}) === JSON.stringify(this.marks ?? {})) return;
     this.marks = marks;
     this.renderIfReady();
   }
