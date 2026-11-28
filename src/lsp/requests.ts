@@ -19,6 +19,7 @@ export const ZENWAVE_REQUESTS = {
   flowExploration: 'zenwave/flowExploration',
   flowStateGraph: 'zenwave/flowStateGraph',
   flowTrace: 'zenwave/flowTrace',
+  flowWalk: 'zenwave/flowWalk',
   conceptAt: 'zenwave/conceptAt',
   statResource: 'zenwave/statResource',
   readResource: 'zenwave/readResource',
@@ -222,6 +223,50 @@ export interface FlowExploration {
   readonly findings?: readonly FlowFindingResult[];
 }
 
+/** One finding of a variant's walk (FV-R4, FV-R5). */
+export interface FlowWalkFinding {
+  readonly check: string;
+  readonly severity: string;
+  readonly message: string;
+  readonly line: number | null;
+  readonly member: string | null;
+  readonly command: string | null;
+  readonly states: readonly string[];
+}
+
+/** One variant of the walk; `variantId` is that of `zenwave/eventFlowViews`. `failing` is true only for warnings. */
+export interface FlowWalkVariant {
+  readonly variantId: string;
+  readonly title: string;
+  readonly failing: boolean;
+  readonly findings: readonly FlowWalkFinding[];
+  readonly boundReached: boolean;
+}
+
+/** What the variants of one `end` line reach for one view member. */
+export interface FlowWalkEndMember {
+  readonly member: string;
+  readonly expected: readonly string[];
+  readonly atRest: readonly string[];
+  readonly reachesExpected: boolean;
+  /** The ids of the variants that end in an unexpected state. */
+  readonly failingVariants: readonly string[];
+}
+
+export interface FlowWalkEndLine {
+  /** 1-based. */
+  readonly line: number;
+  readonly outcome: string;
+  readonly members: readonly FlowWalkEndMember[];
+}
+
+/** `zenwave/flowWalk` (FV-R8, FV-R9): the lifecycle walk of a flow. A flow without a view has empty lists. */
+export interface FlowWalk {
+  readonly flow: string;
+  readonly variants: readonly FlowWalkVariant[];
+  readonly endLines: readonly FlowWalkEndLine[];
+}
+
 /** What `zenwave/flowTrace` is asked for: exactly one of a finding or a state id (FX-R12). */
 export interface FlowTraceTarget {
   readonly finding?: { readonly check: string; readonly line: number; readonly subject?: string };
@@ -347,6 +392,13 @@ export class ZenwaveRequests {
     return expect(ZENWAVE_REQUESTS.flowExploration,
       await this.issuer.request(ZENWAVE_REQUESTS.flowExploration, flowParams(uri, params)),
       (value) => isObject(value) && typeof value.flow === 'string' && Array.isArray(value.starts));
+  }
+
+  /** The lifecycle walk of a flow (FV-R8, FV-R9); `flow` is required when the document has several. */
+  async flowWalk(uri: string, flow?: string): Promise<RequestResult<FlowWalk>> {
+    return expect(ZENWAVE_REQUESTS.flowWalk,
+      await this.issuer.request(ZENWAVE_REQUESTS.flowWalk, { textDocument: { uri }, ...(flow === undefined ? {} : { flow }) }),
+      (value) => isObject(value) && typeof value.flow === 'string' && Array.isArray(value.variants) && Array.isArray(value.endLines));
   }
 
   /** The state graph of one start (FX-R11). Passed on as the server built it: the graph is not read here. */

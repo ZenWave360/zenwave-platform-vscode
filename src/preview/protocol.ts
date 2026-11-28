@@ -86,6 +86,8 @@ export interface RenderPayload {
   readonly selectedGroup?: string;
   /** Separate variants as a tree of steps grouped by outcome (MP-R36). The ids of its lines are representations'. Absent for Alt blocks. */
   readonly sequenceTree?: readonly VariantTreeGroup[];
+  /** The findings of each failing variant by variant id, from the walk of the flow (FV-R8); the tree marks them. Absent when none. */
+  readonly variantMarks?: Readonly<Record<string, readonly string[]>>;
   /** Where to put the scroll once this page is drawn: a following preview that shows another file again (MP-R31). The page applies each key once. */
   readonly restore?: { readonly key: number; readonly top: number };
 }

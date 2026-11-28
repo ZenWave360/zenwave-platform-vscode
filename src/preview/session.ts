@@ -23,6 +23,8 @@ export interface PreviewSessionPorts {
   preview(uri: string, sequenceRenderMode?: SequenceRenderMode, mode?: PreviewMode, sequenceTree?: boolean, representationId?: string): Promise<RequestResult<Preview>>;
   /** Whether this document can show ZDL Diagrams: a ZDL, and a server that advertised `previewModes` (MP-R25). Asked each time, as the server can reconnect. */
   diagramsAvailable?(): boolean;
+  /** The failing variants of the flow and their findings, by variant id (FV-R8); `undefined` when the server cannot say. */
+  variantMarks?(): Promise<Readonly<Record<string, readonly string[]>> | undefined>;
   /** `webview.postMessage`. */
   post(message: OutboundMessage): PromiseLike<boolean>;
   /** Runs a command the user chose from a state the editor is showing. */
@@ -82,6 +84,8 @@ export class PreviewSession {
   private restore: { readonly key: number; readonly top: number } | undefined;
   /** The last `render` payload posted. */
   lastRender: RenderPayload | undefined;
+  /** What the walk says fails, by variant id (FV-R8). */
+  private marks: Readonly<Record<string, readonly string[]>> | undefined;
   /** `zenwave/preview` requests issued. */
   requests = 0;
   /** Types of the messages posted, oldest first; bounded. */
@@ -208,9 +212,26 @@ export class PreviewSession {
         this.selectedId = choice.id;
       }
       this.renderIfReady();
+      if (mode !== 'diagrams') await this.refreshMarks(generation);
     }
     this.present();
     this.updateMarkdownContext();
+  }
+
+  /** What fails in the walk of the flow, for the selector's tree; the page is drawn again only when it changed. */
+  private async refreshMarks(generation: number): Promise<void> {
+    const ask = this.ports.variantMarks;
+    if (!ask || !this.ports.hasRenderMode) return;
+    let marks: Readonly<Record<string, readonly string[]>> | undefined;
+    try {
+      marks = await ask.call(this.ports);
+    } catch (error) {
+      this.ports.log.debug(`Preview of ${this.ports.fileName}: no variant marks: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (this.disposed || generation !== this.generation || marks === undefined) return;
+    if (JSON.stringify(marks) === JSON.stringify(this.marks ?? {})) return;
+    this.marks = marks;
+    this.renderIfReady();
   }
 
   /** The sequence of a line of the tree with branches, which the server only builds when it is chosen (MP-R36). */
@@ -400,6 +421,7 @@ export class PreviewSession {
       groups: this.groups,
       ...(this.selectedGroup === undefined ? {} : { selectedGroup: this.selectedGroup }),
       ...(this.sequenceTree === undefined ? {} : { sequenceTree: this.sequenceTree }),
+      ...(this.marks === undefined || Object.keys(this.marks).length === 0 ? {} : { variantMarks: this.marks }),
       ...(this.restore === undefined ? {} : { restore: this.restore }),
     };
     this.lastRender = payload;

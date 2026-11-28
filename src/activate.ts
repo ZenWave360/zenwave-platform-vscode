@@ -7,6 +7,7 @@ import {
 import { Logger } from './host/logger.js';
 import type { LanguageServerHost } from './lsp/client.js';
 import { registerEventFlowEditor, type EventFlowApi } from './eventflow/feature.js';
+import { registerFlowWalk, type FlowWalkApi } from './flowwalk/feature.js';
 import { registerFlowExplorer, type FlowExplorerApi } from './flowexplorer/feature.js';
 import { registerModelExplorer, type ModelExplorerApi } from './explorer/feature.js';
 import { registerLanguageServer, type LanguageServerApi } from './lsp/feature.js';
@@ -24,6 +25,8 @@ export interface ZenwaveExtensionApi {
   readonly eventflow: EventFlowApi;
   readonly preview: PreviewApi;
   readonly flowExplorer: FlowExplorerApi;
+  /** The lifecycle walk of a flow: variant marks and `end` line hints (FV-R8, FV-R9). */
+  readonly flowWalk: FlowWalkApi;
   readonly modelActions: ModelActionsApi;
 }
 
@@ -65,10 +68,11 @@ export function activate(
   );
   const modelActions = registerModelActions(context, languageServer, logger);
   const explorer = registerModelExplorer(context, languageServer, logger);
-  const eventflow = registerEventFlowEditor(context, languageServer, logger, explorer.diagramPanels);
-  const preview = registerPreviewEditor(context, languageServer, logger);
+  const flowWalk = registerFlowWalk(context, languageServer, logger);
+  const eventflow = registerEventFlowEditor(context, languageServer, logger, explorer.diagramPanels, flowWalk);
+  const preview = registerPreviewEditor(context, languageServer, logger, flowWalk);
   const flowExplorer = registerFlowExplorer(context, languageServer, logger, eventflow);
-  return { languageServer, explorer, eventflow, preview, modelActions, flowExplorer };
+  return { languageServer, explorer, eventflow, preview, modelActions, flowExplorer, flowWalk };
 }
 
 /**

@@ -418,7 +418,7 @@ function syncControls(current: RenderPayload): void {
   groupField.hidden = groups.length <= 1;
   diagramField.hidden = elements.length <= 1;
   diagramLabel.textContent = grouped ? 'Element' : 'Diagram';
-  const layout = grouped ? undefined : sequenceSelector(current.representations, current.sequenceTree);
+  const layout = grouped ? undefined : sequenceSelector(current.representations, current.sequenceTree, current.variantMarks);
   controls.hidden = renderModeField.hidden && groupField.hidden && diagramField.hidden;
   fill(renderModeSelect, RENDER_MODES, current.renderMode);
   fill(groupSelect, groups.map((group) => ({ value: group, label: group })), current.selectedGroup ?? '');

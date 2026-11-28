@@ -34,6 +34,8 @@ export interface SessionPorts {
   flowLanes(): boolean;
   /** Whether the connected server advertised `savedPositions`. */
   savedPositions(): boolean;
+  /** The failing variants of the flow and their findings, by variant id (FV-R8); `undefined` when the server cannot say. Absent when it never can. */
+  variantMarks?(): Promise<Readonly<Record<string, readonly string[]>> | undefined>;
   /** The positions file beside the model (EF-R14). */
   readonly positionsFile: {
     read(): Promise<PositionsFile>;
@@ -103,6 +105,8 @@ export class DiagramSession {
   /** Whether the page has been sent the last good diagram. */
   private rendered = false;
   private highlight: string | null = null;
+  /** What the server said fails (FV-R8), sent again whenever the diagram is rendered again. */
+  private marks: Readonly<Record<string, readonly string[]>> | undefined;
   /** The trace step highlighted on the diagram (FX-R13), and the banner that goes with it. */
   private trace: { readonly highlight: TraceHighlight; readonly presentation: StatePresentation } | null = null;
   private generation = 0;
@@ -175,8 +179,24 @@ export class DiagramSession {
       this.lastSaved = saved && { exists: saved.exists, ...savedAnswer(saved.sent, result.value) };
       this.rendered = false;
       this.renderIfReady();
+      void this.refreshMarks(generation);
     }
     this.present();
+  }
+
+  /** Asks what fails in the walk of the flow and tells the page; what the server cannot say is left as it was. */
+  private async refreshMarks(generation: number): Promise<void> {
+    const ask = this.ports.variantMarks;
+    if (!ask) return;
+    let marks: Readonly<Record<string, readonly string[]>> | undefined;
+    try {
+      marks = await ask.call(this.ports);
+    } catch (error) {
+      this.ports.log.debug(`EventFlow diagram for ${this.ports.fileName}: no variant marks: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (this.disposed || generation !== this.generation || marks === undefined) return;
+    this.marks = marks;
+    if (this.rendered) this.post({ type: 'setVariantMarks', payload: { marks } });
   }
 
   private async askServer(withVariants: boolean, file: PositionsFile | undefined, lanes: Lanes): Promise<{ result: RequestResult<EventFlowViews>; saved?: { exists: boolean; sent: boolean } }> {
@@ -370,6 +390,11 @@ export class DiagramSession {
   }
 
   /** The trace step highlighted now, or `null`. */
+  /** The failing variants the page was last told, by variant id. */
+  get variantMarks(): Readonly<Record<string, readonly string[]>> | undefined {
+    return this.marks;
+  }
+
   get traceHighlight(): TraceHighlight | null {
     return this.trace?.highlight ?? null;
   }
@@ -437,6 +462,7 @@ export class DiagramSession {
     this.post({ type: 'renderBundle', payload });
     if (this.highlight !== null) this.post({ type: 'highlightNode', payload: { nodeId: this.highlight } });
     if (this.trace !== null) this.post({ type: 'setHighlight', payload: { highlight: this.trace.highlight } });
+    if (this.marks !== undefined) this.post({ type: 'setVariantMarks', payload: { marks: this.marks } });
   }
 
   /** The page cannot be shown: says so instead of leaving a blank editor. */

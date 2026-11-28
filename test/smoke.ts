@@ -17,6 +17,7 @@ import { remoteArchitecture } from './smoke-remote.js';
 import { outcomeOf } from '../src/preview/selection.js';
 import type { Preview } from '../src/lsp/requests.js';
 import type { FlowExplorerApi } from '../src/flowexplorer/feature.js';
+import type { FlowWalkApi } from '../src/flowwalk/feature.js';
 import { FLOW_TOOLS } from '../src/flowexplorer/tool-input.js';
 
 const EXTENSION_ID = 'ZenWave360.zenwave-platform';
@@ -2020,6 +2021,85 @@ async function flowExplorerCounterexample(api: LanguageServerApi, eventflow: Eve
   await waitFor(() => flows.counterexample === undefined, 'Closing all editors left the counterexample panel open');
 }
 
+/**
+ * FV-R8, FV-R9 against the real server: a flow with one failing variant (its first `end` line expects Payment AUTHORIZED, the
+ * walk reaches CAPTURED). The variant dropdown of the EventFlow page and the Sequence Diagrams selector mark it, and the
+ * `end` lines carry inlay hints. Needs a server that advertises `zenwave/flowWalk`.
+ */
+async function flowWalkMarks(api: LanguageServerApi, eventflow: EventFlowApi, preview: PreviewApi, walkApi: FlowWalkApi): Promise<void> {
+  await connected(api, 'Flow walk marks');
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  // The ZDL is opened too, so a server that only reads what the editor has (the browser's) finds it.
+  await vscode.workspace.openTextDocument(await fixture('lsp/walk/shop.zdl'));
+  const uri = await fixture('lsp/walk/order.zfl');
+  const text = uri.toString();
+  const document = await vscode.workspace.openTextDocument(uri);
+  await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.One, preview: false });
+  const whole = new vscode.Range(0, 0, document.lineCount, 0);
+  if (!api.advertisedRequests.includes('zenwave/flowWalk')) {
+    const none = await vscode.commands.executeCommand<vscode.InlayHint[]>('vscode.executeInlayHintProvider', uri, whole);
+    assert((none ?? []).length === 0 && !walkApi.available, `A server without zenwave/flowWalk got hints: ${(none ?? []).length}`);
+    console.log('PASS: a server without zenwave/flowWalk shows no marks and no hints');
+    return;
+  }
+
+  // The walk: one variant fails, and the ids are those of the diagram.
+  const walk = await waitFor(async () => {
+    const answer = await walkApi.walkOf(text);
+    return answer && answer.variants.length === 2 ? answer : undefined;
+  }, 'The server did not answer zenwave/flowWalk for lsp/walk/order.zfl', 60000);
+  const failing = walk.variants.filter((variant) => variant.failing);
+  assert(failing.length === 1, `Failing variants: ${JSON.stringify(walk.variants.map((variant) => [variant.variantId, variant.failing]))}`);
+  const views = await serverViews(api, text);
+  const viewIds = new Set(((views as unknown as { variants?: readonly { id: string }[] }).variants ?? []).map((variant) => variant.id));
+  assert(walk.variants.every((variant) => viewIds.has(variant.variantId)), `The walk's variant ids ${walk.variants.map((variant) => variant.variantId).join()} are not the diagram's ${[...viewIds].join()}`);
+  const failingId = failing[0]!.variantId;
+  const message = failing[0]!.findings.find((finding) => finding.severity === 'warning')?.message ?? '';
+  assert(message !== '', 'The failing variant has no warning');
+
+  // FV-R9: one hint per member on each end line, at the end of the line.
+  const completedLine = document.getText().split(/\r?\n/).findIndex((line) => line.includes('completed: PaymentCaptured'));
+  const hints = await waitFor(async () => {
+    const found = await vscode.commands.executeCommand<vscode.InlayHint[]>('vscode.executeInlayHintProvider', uri, whole);
+    return (found ?? []).length >= 4 ? found : undefined;
+  }, 'The end lines show no inlay hints', 60000);
+  const labelOf = (hint: vscode.InlayHint): string => typeof hint.label === 'string' ? hint.label : hint.label.map((part) => part.value).join('');
+  const onCompleted = hints.filter((hint) => hint.position.line === completedLine).map(labelOf);
+  assert(onCompleted.includes('Order: CONFIRMED ✓') && onCompleted.includes('Payment: expected AUTHORIZED, reaches CAPTURED ✗ (1 variant)'),
+    `Hints on the completed line (${completedLine + 1}): ${JSON.stringify(onCompleted)}; all: ${JSON.stringify(hints.map((hint) => [hint.position.line, labelOf(hint)]))}`);
+  const onCancelled = hints.filter((hint) => hint.position.line === completedLine + 1).map(labelOf);
+  assert(onCancelled.length === 2 && onCancelled.every((label) => label.endsWith('✓')), `Hints on the cancelled line: ${JSON.stringify(onCancelled)}`);
+  const failingHint = hints.find((hint) => labelOf(hint).includes('✗'))!;
+  const tooltip = typeof failingHint.tooltip === 'string' ? failingHint.tooltip : failingHint.tooltip?.value ?? '';
+  assert(tooltip.includes(failing[0]!.title), `The tooltip does not list the failing variant "${failing[0]!.title}": ${tooltip}`);
+
+  // FV-R8: the EventFlow dropdown.
+  await vscode.commands.executeCommand('zenwave.eventflow.openToSide', uri);
+  const diagram = await renderedDiagram(eventflow, text);
+  const marked = await waitFor(async () => {
+    const probe = await diagram.probe().catch(() => undefined);
+    return probe && probe.variantOptions.some((option) => option.label.includes('✗')) ? probe : undefined;
+  }, `The variant dropdown shows no mark: ${JSON.stringify(diagram.session.variantMarks)}`, 60000);
+  const markedOptions = marked.variantOptions.filter((option) => option.label.includes('✗'));
+  assert(markedOptions.every((option) => option.title.includes(message)), `Marked options: ${JSON.stringify(markedOptions)}`);
+  assert(Object.keys(diagram.session.variantMarks ?? {}).join() === failingId, `The page was told ${JSON.stringify(diagram.session.variantMarks)}, not ${failingId}`);
+  assert(marked.variantOptions.some((option) => option.label.trim() !== '' && !option.label.includes('✗') && option.label !== 'Full diagram'), 'Every option is marked, so the passing variant is not told apart');
+
+  // FV-R8: the Sequence Diagrams selector, with separate variants.
+  await vscode.commands.executeCommand('zenwave.preview.openSequenceDiagramsToSide', uri);
+  const sequences = await waitFor(() => preview.editorsFor(text)[0], 'No Sequence Diagrams preview for lsp/walk/order.zfl', 30000);
+  await waitFor(() => sequences.session.page.kind === 'ready' ? true : undefined, 'The Sequence Diagrams page never said it loaded', 60000);
+  await vscode.commands.executeCommand('zenwave.preview.selectRenderMode', { documentUri: text, renderMode: 'SEPARATE_VARIANTS' });
+  const selector = await waitFor(async () => {
+    const probe = await sequences.probe().catch(() => undefined);
+    return probe && probe.renderModeSelector.value === 'SEPARATE_VARIANTS' && probe.diagramSelector.options.some((option) => option.label.includes('✗')) ? probe : undefined;
+  }, 'The sequence selector shows no mark', 60000);
+  const sequenceMarked = selector.diagramSelector.options.filter((option) => option.label.includes('✗') && option.value === failingId);
+  assert(sequenceMarked.length === 1 && sequenceMarked[0]!.title.includes(message), `Marked sequence options: ${JSON.stringify(selector.diagramSelector.options)}`);
+  console.log(`PASS: the walk marks ${failingId} ✗ in the variant dropdown and the sequence selector, and the end lines carry hints: ${[...onCompleted, ...onCancelled].join(' | ')}`);
+  await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+}
+
 export async function run(): Promise<void> {
   const extension = vscode.extensions.getExtension(EXTENSION_ID);
   assert(extension, `${EXTENSION_ID} was not installed in the test host`);
@@ -2027,7 +2107,7 @@ export async function run(): Promise<void> {
   await extension.activate();
   assert(extension.isActive, `${EXTENSION_ID} did not activate`);
   await sharedLspFoundation();
-  const { languageServer: api, explorer, eventflow, preview, modelActions: actions, flowExplorer } = extension.exports as ZenwaveExtensionApi;
+  const { languageServer: api, explorer, eventflow, preview, modelActions: actions, flowExplorer, flowWalk } = extension.exports as ZenwaveExtensionApi;
   modelActionsApi = actions;
   const desktop = vscode.env.uiKind === vscode.UIKind.Desktop;
   await explorerBeforeAnyDocument(api, explorer, desktop);
@@ -2037,6 +2117,7 @@ export async function run(): Promise<void> {
   await eventflowDiagrams(api, explorer, eventflow);
   if (desktop) await eventflowOnDisk(api, eventflow);
   await previewModels(api, preview, desktop);
+  await flowWalkMarks(api, eventflow, preview, flowWalk);
   await flowExplorerCounterexample(api, eventflow, flowExplorer);
   await previewZw(api, preview);
   if (desktop) await previewOnDisk(api, preview);

@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { CoalescedRefresh } from '../explorer/coalesce.js';
 import type { DiagramPanels, Registration } from '../explorer/diagram-selection.js';
+import type { FlowWalkApi } from '../flowwalk/feature.js';
 import type { Logger } from '../host/logger.js';
 import type { LanguageServerApi } from '../lsp/feature.js';
 import { commandDocument, isZflDocument } from '../model/active-document.js';
@@ -100,7 +101,7 @@ class EventFlowEditor implements EventFlowEditorApi, vscode.Disposable {
   constructor(
     private readonly uri: vscode.Uri,
     readonly panel: vscode.WebviewPanel,
-    private readonly deps: { readonly context: vscode.ExtensionContext; readonly server: LanguageServerApi; readonly logger: Logger; readonly diagramPanels: DiagramPanels; readonly onDispose: (editor: EventFlowEditor) => void; readonly onFocus: (editor: EventFlowEditor) => void },
+    private readonly deps: { readonly context: vscode.ExtensionContext; readonly server: LanguageServerApi; readonly logger: Logger; readonly diagramPanels: DiagramPanels; readonly walk?: FlowWalkApi; readonly onDispose: (editor: EventFlowEditor) => void; readonly onFocus: (editor: EventFlowEditor) => void },
   ) {
     this.documentUri = uri.toString();
     const initial = readInitial(uri);
@@ -115,6 +116,7 @@ class EventFlowEditor implements EventFlowEditorApi, vscode.Disposable {
       flowLanes: () => deps.server.flowLanes,
       flowVariants: () => deps.server.flowVariants,
       savedPositions: () => deps.server.savedPositions,
+      ...(deps.walk ? { variantMarks: () => deps.walk!.marksOf(this.documentUri) } : {}),
       positionsFile: this.positionsFile(),
       post: (message) => webview.postMessage(message),
       runCommand: (command) => { void vscode.commands.executeCommand(command); },
@@ -294,6 +296,7 @@ export function registerEventFlowEditor(
   server: LanguageServerApi,
   logger: Logger,
   diagramPanels: DiagramPanels,
+  walk?: FlowWalkApi,
 ): EventFlowApi {
   const editors = new Set<EventFlowEditor>();
   let active: EventFlowEditor | undefined;
@@ -356,7 +359,7 @@ export function registerEventFlowEditor(
     openCustomDocument: (uri) => ({ uri, dispose: () => undefined }),
     resolveCustomEditor: (document, panel) => {
       const editor = new EventFlowEditor(document.uri, panel, {
-        context, server, logger, diagramPanels,
+        context, server, logger, diagramPanels, ...(walk ? { walk } : {}),
         onDispose: (closed) => { editors.delete(closed); if (active === closed) active = undefined; },
         onFocus: publish,
       });

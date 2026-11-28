@@ -84,3 +84,18 @@ test('a server that names no outcome gets the flat selector it always had', () =
   assert.equal(sequenceSelector([rep('flowchart', 'Flowchart'), rep('sequence:a:0', 'A')], undefined), undefined);
   assert.equal(sequenceSelector([rep('flowchart', 'Flowchart'), rep('sequence:a:0', 'A')], []), undefined);
 });
+
+test('the walk marks end a failing leaf with a cross and count the failing variants of a line, with their findings in its tooltip (FV-R8)', () => {
+  const marks = { 'sequence:completed:1': ['Payment ends CAPTURED, expected VOIDED'], 'sequence:failed:3': ['Order runs in the wrong state'] };
+  const layout = sequenceSelector(representations, tree, marks)!;
+  assert.deepEqual(layout.groups[0]!.options.map((option) => option.label), [
+    nbsp('Start → reserved (3, 1 ✗)'), nbsp('├─ authorized (2, 1 ✗)'), nbsp('│  ├─ shipped'), nbsp('│  └─ pickup ✗'), nbsp('└─ retried'),
+  ]);
+  assert.deepEqual(layout.groups[1]!.options.map((option) => option.label), [nbsp('Start → declined ✗')]);
+  const [line, , passing, failing] = layout.groups[0]!.options;
+  assert.ok(line!.title.includes('✗ Payment ends CAPTURED, expected VOIDED'), line!.title);
+  assert.equal(passing!.title, 'from Start → reserved → authorized → shipped to completed');
+  assert.ok(failing!.title.startsWith('from Start → reserved → authorized → pickup to completed') && failing!.title.includes('✗ Payment ends CAPTURED'));
+  assert.deepEqual(sequenceSelector(representations, tree, {})!.groups, sequenceSelector(representations, tree)!.groups, 'no marks, no change');
+  assert.equal(chosenTitle(layout, 'sequence:completed:1'), failing!.title);
+});

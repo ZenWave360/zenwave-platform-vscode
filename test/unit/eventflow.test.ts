@@ -29,6 +29,7 @@ function harness(answer: () => RequestResult | Promise<RequestResult>, initial =
   const existChanges: boolean[] = [];
   const asked: unknown[] = [];
   const document = { version: undefined as number | undefined };
+  const walk = { marks: undefined as Readonly<Record<string, readonly string[]>> | undefined };
   const requests = new ZenwaveRequests({ request: async (_method, params) => { asked.push(params); return answer(); } });
   const session = new DiagramSession({
     documentUri,
@@ -38,6 +39,7 @@ function harness(answer: () => RequestResult | Promise<RequestResult>, initial =
     flowLanes: () => flowLanes,
     flowVariants: () => flowVariants,
     savedPositions: () => savedPositions,
+    variantMarks: async () => walk.marks,
     positionsFile: {
       read: async () => {
         if (positionsFile.readError) throw positionsFile.readError;
@@ -59,7 +61,7 @@ function harness(answer: () => RequestResult | Promise<RequestResult>, initial =
     positionsExistChanged: () => { existChanges.push(true); },
   }, initial);
   const ofType = <T extends OutboundMessage['type']>(type: T) => posted.filter((message): message is Extract<OutboundMessage, { type: T }> => message.type === type);
-  return { session, posted, logs, commands, ofType, asked, positionsFile, warnings, existChanges, document };
+  return { session, posted, logs, commands, ofType, asked, positionsFile, warnings, existChanges, document, walk };
 }
 
 const failure = (kind: string, extra: Record<string, unknown> = {}): RequestResult =>
@@ -280,6 +282,27 @@ test('a highlight asked for before the diagram is on the page is applied once it
   await session.refresh();
   session.highlightNode(null);
   assert.deepEqual(ofType('highlightNode').map((message) => message.payload.nodeId), ['command:createOrder', null]);
+});
+
+test('the failing variants the walk found are sent after the diagram, again with each render, and only when the server said (FV-R8)', async () => {
+  const { session, ofType, walk } = harness(() => ({ kind: 'ok', value: { flowGraph: {}, serviceGraph: {} } }), undefined, URI, true);
+  session.receive(READY);
+  await session.refresh();
+  await settle();
+  assert.equal(ofType('setVariantMarks').length, 0, 'a server that cannot say leaves the page as it is');
+
+  walk.marks = { 'sequence:completed:1': ['Payment ends CAPTURED, expected AUTHORIZED'] };
+  session.invalidateRefresh();
+  await session.refresh();
+  await settle();
+  assert.deepEqual(ofType('setVariantMarks').map((message) => message.payload.marks), [walk.marks]);
+  assert.deepEqual(session.variantMarks, walk.marks);
+
+  walk.marks = {};
+  session.invalidateRefresh();
+  await session.refresh();
+  await settle();
+  assert.deepEqual(ofType('setVariantMarks').at(-1)?.payload.marks, {}, 'a flow that is right clears them');
 });
 
 test('the page can run only the actions the editor is offering', async () => {
