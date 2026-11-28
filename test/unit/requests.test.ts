@@ -45,10 +45,60 @@ test('every request the server advertises today has a wrapper sending the wire p
     { method: 'zenwave/symbolAt', params: { textDocument: { uri: 'file:///w/a.zfl' }, position: { line: 14, character: 30 } } },
   ]);
   const newer: string[] = [ZENWAVE_REQUESTS.conceptAt, ZENWAVE_REQUESTS.statResource, ZENWAVE_REQUESTS.readResource,
-    ZENWAVE_REQUESTS.flowExploration, ZENWAVE_REQUESTS.flowStateGraph, ZENWAVE_REQUESTS.flowTrace]; // not in the recorded list of that server
+    ZENWAVE_REQUESTS.flowExploration, ZENWAVE_REQUESTS.flowStateGraph, ZENWAVE_REQUESTS.flowTrace, ZENWAVE_REQUESTS.flowWalk]; // not in the recorded list of that server
   assert.deepEqual(Object.values(ZENWAVE_REQUESTS).filter((method) => !newer.includes(method)),
     // The server still advertises reverseReferences; this client no longer calls it (Find References replaced it, NAV-R19).
     json('customRequests.json').filter((method) => method !== 'zenwave/reverseReferences'));
+});
+
+test('flowWalk sends the document, and the flow only when given (FV-R8, FV-R9)', async () => {
+  const walk = { flow: 'OrderFlow', variants: [], endLines: [] };
+  const { sent, requests } = issuer(() => ({ kind: 'ok', value: walk }));
+  assert.deepEqual(await requests.flowWalk('file:///w/a.zfl'), { kind: 'ok', value: walk });
+  await requests.flowWalk('file:///w/a.zfl', 'Second');
+  assert.deepEqual(sent, [
+    { method: 'zenwave/flowWalk', params: { textDocument: { uri: 'file:///w/a.zfl' } } },
+    { method: 'zenwave/flowWalk', params: { textDocument: { uri: 'file:///w/a.zfl' }, flow: 'Second' } },
+  ]);
+  const bad = issuer(() => ({ kind: 'ok', value: { flow: 3 } }));
+  assert.equal((await bad.requests.flowWalk('file:///w/a.zfl')).kind, 'failed');
+});
+
+test('flowWalk skips malformed entries and treats line, member and command as optional (FV-R8, FV-R9)', async () => {
+  const good = { check: 'end-state-not-expected', severity: 'warning', message: 'Payment ends CAPTURED', states: ['CAPTURED'] };
+  const raw = {
+    flow: 'OrderFlow',
+    variants: [
+      { variantId: 'v1', title: 'one', failing: true, boundReached: false, findings: [good, { ...good, line: 4, member: 'Payment', command: 'capture' }, { check: 1 }, 'x', null] },
+      { variantId: 'v3', title: 'three', failing: true, boundReached: false, findings: [{ ...good, line: 2.5 }] },
+      { variantId: 'v2', title: 'two', failing: false },
+      { title: 'no id' },
+      7,
+    ],
+    endLines: [
+      { line: 5, outcome: 'completed', members: [
+        { member: 'Payment', expected: ['A'], atRest: ['B', 3], reachesExpected: false, failingVariants: ['v1'] },
+        { member: 'Order', expected: 'CONFIRMED', atRest: [], reachesExpected: true, failingVariants: [] },
+        { member: 'Shipment', expected: [], atRest: [], failingVariants: [] },
+        null,
+      ] },
+      { line: 'six', outcome: 'x', members: [] },
+      { line: 1.5, outcome: 'x', members: [] },
+      { line: 0, outcome: 'x', members: [] },
+      { line: 7, outcome: 'cancelled', members: 'none' },
+      [],
+    ],
+  };
+  const { requests } = issuer(() => ({ kind: 'ok', value: raw }));
+  const result = await requests.flowWalk('file:///w/a.zfl');
+  assert.equal(result.kind, 'ok');
+  if (result.kind !== 'ok') return;
+  assert.deepEqual(result.value.variants.map((variant) => [variant.variantId, variant.findings.length]), [['v1', 2], ['v3', 1], ['v2', 0]]);
+  assert.equal('line' in result.value.variants[1]!.findings[0]!, false, 'a line that is not a whole number is dropped');
+  assert.deepEqual(result.value.variants[0]!.findings[0], { ...good });
+  assert.equal('line' in result.value.variants[0]!.findings[0]!, false, 'an unknown line is absent');
+  assert.deepEqual(result.value.variants[0]!.findings[1], { ...good, line: 4, member: 'Payment', command: 'capture' });
+  assert.deepEqual(result.value.endLines, [{ line: 5, outcome: 'completed', members: [{ member: 'Payment', expected: ['A'], atRest: ['B'], reachesExpected: false, failingVariants: ['v1'] }] }]);
 });
 
 test('conceptAt sends the cursor position and normalizes several, truncated, empty, and no-architecture answers', async () => {

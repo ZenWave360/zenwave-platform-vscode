@@ -1,0 +1,51 @@
+systems {
+    @zdl("shop.zdl")
+    Shop {
+        service OrderService { commands: placeOrder, confirmOrder, cancelOrder }
+        service PaymentService { commands: authorizePayment, capturePayment }
+    }
+}
+
+flow OrderFlow {
+    view OrderView by Order.orderId {
+        Order
+        Payment.orderId
+    }
+
+    start PlaceOrder {
+        orderId String
+    }
+
+    when PlaceOrder do placeOrder {
+        service Shop.OrderService
+        emits OrderPlaced
+    }
+
+    when OrderPlaced do authorizePayment {
+        service Shop.PaymentService
+        @outcome(authorized)
+        emits PaymentAuthorized
+        @outcome(declined)
+        emits PaymentDeclined
+    }
+
+    when PaymentAuthorized do confirmOrder {
+        service Shop.OrderService
+        emits OrderConfirmed
+    }
+
+    when OrderConfirmed do capturePayment {
+        service Shop.PaymentService
+        emits PaymentCaptured
+    }
+
+    when PaymentDeclined do cancelOrder {
+        service Shop.OrderService
+        emits OrderCancelled
+    }
+
+    end {
+        completed: PaymentCaptured { Order: CONFIRMED, Payment: AUTHORIZED }
+        cancelled: OrderCancelled { Order: CANCELLED, Payment: DECLINED }
+    }
+}

@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { CoalescedRefresh } from '../explorer/coalesce.js';
+import type { FlowWalkApi } from '../flowwalk/feature.js';
 import type { Logger } from '../host/logger.js';
 import type { LanguageServerApi } from '../lsp/feature.js';
 import { commandDocument, isPreviewableDocument, isZdlDocument, isZflDocument } from '../model/active-document.js';
@@ -94,7 +95,7 @@ class PreviewEditor implements PreviewEditorApi, vscode.Disposable {
   constructor(
     private uri: vscode.Uri,
     readonly panel: vscode.WebviewPanel,
-    private readonly deps: { readonly memory?: FollowingMemory<PreviewSession>; readonly context: vscode.ExtensionContext; readonly server: LanguageServerApi; readonly logger: Logger; readonly onDispose: (editor: PreviewEditor) => void; readonly onFocus: (editor: PreviewEditor) => void; readonly onContextChange: () => void; readonly initialMode: (documentUri: string) => PreviewMode },
+    private readonly deps: { readonly walk?: FlowWalkApi; readonly memory?: FollowingMemory<PreviewSession>; readonly context: vscode.ExtensionContext; readonly server: LanguageServerApi; readonly logger: Logger; readonly onDispose: (editor: PreviewEditor) => void; readonly onFocus: (editor: PreviewEditor) => void; readonly onContextChange: () => void; readonly initialMode: (documentUri: string) => PreviewMode },
   ) {
     this.documentUri = uri.toString();
     const webview = panel.webview;
@@ -117,6 +118,7 @@ class PreviewEditor implements PreviewEditorApi, vscode.Disposable {
         if (document.uri.toString() === this.documentUri && !this.disposed) void this.keepOpen();
       }),
       deps.server.onDidChange(() => this.refresher.request(SWITCH_DELAY_MS)),
+      ...(deps.walk ? [deps.walk.onDidInvalidate((uri) => { if (uri === undefined || uri === this.documentUri) void this.session.remark(); })] : []),
     );
     this.watchFile();
 
@@ -136,6 +138,7 @@ class PreviewEditor implements PreviewEditorApi, vscode.Disposable {
         hasRenderMode: hasRenderMode(uri),
         preview: (target, renderMode, mode, sequenceTree) => this.deps.server.requests.preview(target, renderMode, mode, sequenceTree),
         diagramsAvailable: () => hasDiagrams(uri) && this.deps.server.previewModes,
+        ...(this.deps.walk && hasRenderMode(uri) ? { variantMarks: () => this.deps.walk!.marksOf(uri.toString()) } : {}),
         // A session that is not the one on screen, or a panel that is gone, has nobody to tell. While the editor's first
         // session is being built there is no other on screen, so its first state goes out as it did before MP-R31.
         post: (message) => this.disposed || (this.session !== undefined && this.session !== built.session) ? Promise.resolve(false) : this.panel.webview.postMessage(message),
@@ -303,6 +306,7 @@ export function registerPreviewEditor(
   context: vscode.ExtensionContext,
   server: LanguageServerApi,
   logger: Logger,
+  walk?: FlowWalkApi,
 ): PreviewApi {
   const editors = new Set<PreviewEditor>();
   /** The mode a command asked for a preview that is still opening; read once when its editor is created. */
@@ -364,7 +368,7 @@ export function registerPreviewEditor(
         return;
       }
       const editor = new PreviewEditor(document.uri, panel, {
-        context, server, logger,
+        context, server, logger, ...(walk ? { walk } : {}),
         onDispose: (closed) => {
           editors.delete(closed);
           if (active === closed) active = undefined;
@@ -567,7 +571,7 @@ export function registerPreviewEditor(
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [pageDirectory] });
     panel.iconPath = vscode.Uri.joinPath(context.extensionUri, 'resources', 'zenwave-preview-light.svg');
     const editor = new PreviewEditor(uri, panel, {
-      context, server, logger, memory,
+      context, server, logger, memory, ...(walk ? { walk } : {}),
       onDispose: (closed) => {
         if (following === closed) following = undefined;
         if (active === closed) active = undefined;

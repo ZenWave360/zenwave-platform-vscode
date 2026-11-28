@@ -153,6 +153,9 @@ export const HOST_SCRIPT = `(function () {
       stateKind: shown ? shown.kind : undefined,
       stateMode: shown ? shown.mode : undefined,
       viewSelector: selectedView() || undefined,
+      variantOptions: Array.prototype.slice.call(document.querySelectorAll('.variant-selector select option')).map(function (option) {
+        return { label: String(option.textContent || '').replace(/\u00a0/g, ' '), title: String(option.title || '') };
+      }),
       stylesheets: Array.prototype.filter.call(document.styleSheets, function (sheet) { return !!sheet.href; }).length,
       cspViolations: violations.slice()
     } });

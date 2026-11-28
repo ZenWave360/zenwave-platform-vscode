@@ -34,6 +34,8 @@ export interface SessionPorts {
   flowLanes(): boolean;
   /** Whether the connected server advertised `savedPositions`. */
   savedPositions(): boolean;
+  /** The failing variants of the flow and their findings, by variant id (FV-R8); `undefined` when the server cannot say. Absent when it never can. */
+  variantMarks?(): Promise<Readonly<Record<string, readonly string[]>> | undefined>;
   /** The positions file beside the model (EF-R14). */
   readonly positionsFile: {
     read(): Promise<PositionsFile>;
@@ -103,6 +105,10 @@ export class DiagramSession {
   /** Whether the page has been sent the last good diagram. */
   private rendered = false;
   private highlight: string | null = null;
+  /** What the server said fails (FV-R8), sent again whenever the diagram is rendered again. */
+  private marks: Readonly<Record<string, readonly string[]>> | undefined;
+  /** Whether the page may hold marks that a clear has to take away. */
+  private marksShown = false;
   /** The trace step highlighted on the diagram (FX-R13), and the banner that goes with it. */
   private trace: { readonly highlight: TraceHighlight; readonly presentation: StatePresentation } | null = null;
   private generation = 0;
@@ -174,9 +180,44 @@ export class DiagramSession {
       this.lastGood = result.value;
       this.lastSaved = saved && { exists: saved.exists, ...savedAnswer(saved.sent, result.value) };
       this.rendered = false;
+      // The marks belong to the walk of the previous graph; variant ids can be reused for other paths. They are cleared with this render and come back only from the walk asked for this one.
+      this.marks = undefined;
       this.renderIfReady();
+      void this.refreshMarks(generation);
     }
     this.present();
+  }
+
+  private marksAsked = 0;
+
+  /** The walk of the flow may have changed (a ZDL it links, the server): asks again for the diagram on screen. */
+  async remark(): Promise<void> {
+    if (this.disposed || !this.lastGood) return;
+    await this.refreshMarks(this.generation);
+  }
+
+  /** Asks what fails in the walk of the flow and tells the page; what the server cannot say clears them. Applied only if no newer refresh began meanwhile. */
+  private async refreshMarks(generation: number): Promise<void> {
+    // Two walks of one graph (a remark while another is in flight) share its generation: only the last asked is applied.
+    const asked = ++this.marksAsked;
+    const ask = this.ports.variantMarks;
+    if (!ask) return;
+    let marks: Readonly<Record<string, readonly string[]>> | undefined;
+    try {
+      marks = await ask.call(this.ports);
+    } catch (error) {
+      this.ports.log.debug(`EventFlow diagram for ${this.ports.fileName}: no variant marks: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (this.disposed || generation !== this.generation || asked !== this.marksAsked) return;
+    this.marks = marks;
+    if (this.rendered) this.postMarks();
+  }
+
+  /** Tells the page the marks, or takes away those it has when there are none. */
+  private postMarks(): void {
+    if (this.marks === undefined && !this.marksShown) return;
+    this.marksShown = this.marks !== undefined;
+    this.post({ type: 'setVariantMarks', payload: { marks: this.marks ?? null } });
   }
 
   private async askServer(withVariants: boolean, file: PositionsFile | undefined, lanes: Lanes): Promise<{ result: RequestResult<EventFlowViews>; saved?: { exists: boolean; sent: boolean } }> {
@@ -370,6 +411,11 @@ export class DiagramSession {
   }
 
   /** The trace step highlighted now, or `null`. */
+  /** The failing variants the page was last told, by variant id. */
+  get variantMarks(): Readonly<Record<string, readonly string[]>> | undefined {
+    return this.marks;
+  }
+
   get traceHighlight(): TraceHighlight | null {
     return this.trace?.highlight ?? null;
   }
@@ -437,6 +483,7 @@ export class DiagramSession {
     this.post({ type: 'renderBundle', payload });
     if (this.highlight !== null) this.post({ type: 'highlightNode', payload: { nodeId: this.highlight } });
     if (this.trace !== null) this.post({ type: 'setHighlight', payload: { highlight: this.trace.highlight } });
+    this.postMarks();
   }
 
   /** The page cannot be shown: says so instead of leaving a blank editor. */

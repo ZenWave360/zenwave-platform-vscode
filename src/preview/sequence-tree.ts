@@ -7,6 +7,7 @@
  */
 import type { VariantTreeGroup, VariantTreeNode } from '../lsp/requests.js';
 import type { PageRepresentation } from './protocol.js';
+import { FAILING, type VariantMarks } from '../flowwalk/walk.js';
 
 /** One option of the selector. `title` is the tooltip: the full title of what choosing it shows. */
 export interface SelectorOption {
@@ -40,14 +41,29 @@ function lineTitle(node: VariantTreeNode): string {
   return node.count > 1 ? `${node.title} (${node.count} variants)` : node.title;
 }
 
-function treeOptions(group: VariantTreeGroup): SelectorOption[] {
+/** The leaves under a line (itself when it is one) that the walk marks (FV-R8). */
+function failingLeaves(node: VariantTreeNode, marks: VariantMarks | undefined): string[] {
+  if (!marks) return [];
+  if (node.children.length === 0) return (marks[node.id]?.length ?? 0) > 0 ? [node.id] : [];
+  return node.children.flatMap((child) => failingLeaves(child, marks));
+}
+
+/** The tooltip: the full title, then the findings of the failing variants under the line, once each. */
+function markedTitle(node: VariantTreeNode, failing: readonly string[], marks: VariantMarks | undefined): string {
+  const findings = [...new Set(failing.flatMap((id) => marks?.[id] ?? []))];
+  return findings.length === 0 ? lineTitle(node) : [lineTitle(node), '', ...findings.map((finding) => `${FAILING} ${finding}`)].join(String.fromCharCode(10));
+}
+
+function treeOptions(group: VariantTreeGroup, marks: VariantMarks | undefined): SelectorOption[] {
   const options: SelectorOption[] = [];
   const visit = (nodes: readonly VariantTreeNode[], guide: string, nested: boolean): void => {
     nodes.forEach((node, index) => {
       const last = index === nodes.length - 1;
       const connector = nested ? (last ? '└─ ' : '├─ ') : '';
-      const text = runLabel(node.steps) + (node.children.length > 0 ? ` (${node.count})` : '');
-      options.push({ value: node.id, label: `${guide}${connector}${text}`.replace(/ /g, NBSP), title: lineTitle(node) });
+      const failing = failingLeaves(node, marks);
+      const text = runLabel(node.steps)
+        + (node.children.length > 0 ? ` (${node.count}${failing.length > 0 ? `, ${failing.length} ${FAILING}` : ''})` : failing.length > 0 ? ` ${FAILING}` : '');
+      options.push({ value: node.id, label: `${guide}${connector}${text}`.replace(/ /g, NBSP), title: markedTitle(node, failing, marks) });
       visit(node.children, nested ? guide + (last ? '   ' : '│  ') : guide, true);
     });
   };
@@ -59,7 +75,7 @@ function treeOptions(group: VariantTreeGroup): SelectorOption[] {
  * Separate variants with a tree: a prefix tree of steps in each outcome. Alt blocks, with no tree but with outcomes on
  * the representations: one line per diagram under its outcome. Otherwise `undefined`, and the selector stays flat.
  */
-export function sequenceSelector(representations: readonly PageRepresentation[], tree: readonly VariantTreeGroup[] | undefined): SelectorLayout | undefined {
+export function sequenceSelector(representations: readonly PageRepresentation[], tree: readonly VariantTreeGroup[] | undefined, marks?: VariantMarks): SelectorLayout | undefined {
   const whole = (item: PageRepresentation): SelectorOption => ({ value: item.id, label: item.title, title: item.title });
   if (tree !== undefined && tree.length > 0) {
     const inTree = new Set<string>();
@@ -67,7 +83,7 @@ export function sequenceSelector(representations: readonly PageRepresentation[],
     tree.forEach((group) => note(group.nodes));
     return {
       loose: representations.filter((item) => !inTree.has(item.id)).map(whole),
-      groups: tree.map((group) => ({ label: group.outcome, options: treeOptions(group) })),
+      groups: tree.map((group) => ({ label: group.outcome, options: treeOptions(group, marks) })),
     };
   }
   if (!representations.some((item) => item.outcome !== undefined)) return undefined;

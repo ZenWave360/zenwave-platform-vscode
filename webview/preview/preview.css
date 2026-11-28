@@ -102,6 +102,13 @@ body > #state button:hover { background: var(--vscode-button-hoverBackground); }
 .zw-diagram-error p { margin: 0 0 8px; color: var(--vscode-errorForeground, inherit); }
 .zw-diagram-error pre { margin: 0; }
 
+/* The problems under a state machine diagram (FV-R7). */
+.zw-problems { max-width: 60rem; margin: 0 auto 1em; padding: 0; list-style: none; }
+.zw-problem { margin: 0 0 4px; padding: 4px 8px; border-left: 3px solid var(--vscode-editorInfo-foreground, currentColor); }
+.zw-problem-warning { border-left-color: var(--vscode-editorWarning-foreground, currentColor); }
+.zw-problem-error { border-left-color: var(--vscode-editorError-foreground, currentColor); }
+.zw-problem-warning::before { content: "\26A0\00a0"; color: var(--vscode-editorWarning-foreground, currentColor); }
+
 /* Multiplicity labels (the `*` on a `*--` relation) sit directly on the page, not on a node or a label background,
    and Mermaid paints them #333 in every theme: the editor's own foreground is the colour that reads on the page.
    The id raises the specificity above Mermaid's `#diagram-id`-scoped rules; nothing else in a diagram is touched. */

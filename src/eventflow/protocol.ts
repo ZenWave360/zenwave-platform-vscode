@@ -61,6 +61,8 @@ export type PageMessage =
   | { readonly type: 'highlightNode'; readonly payload: { readonly nodeId: string | null } }
   /** A trace step on the flow diagram (FX-R13): emphasises the ids and dims the rest; `null` clears it. Sent only after the host has such a highlight. */
   | { readonly type: 'setHighlight'; readonly payload: { readonly highlight: { readonly nodeIds: readonly string[]; readonly edgeIds: readonly string[]; readonly label?: string } | null } }
+  /** The findings of each failing variant by variant id (FV-R8): the page marks them in the dropdown. `null` clears them. */
+  | { readonly type: 'setVariantMarks'; readonly payload: { readonly marks: Readonly<Record<string, readonly string[]>> | null } }
   /** The positions could not be written; the toolbar page shows the message in its status bar (EF-R22). */
   | { readonly type: 'savePositionsFailed'; readonly payload: { readonly message: string } };
 
@@ -106,6 +108,8 @@ export interface PageProbe {
   readonly stateMode: string | undefined;
   /** The view the page's selector shows, or undefined when the page has no selector. */
   readonly viewSelector: string | undefined;
+  /** The options of the variant dropdown with their tooltips, non-breaking spaces as spaces; empty when the page has none. */
+  readonly variantOptions: readonly { readonly label: string; readonly title: string }[];
   /** Stylesheets loaded from a URL (the page's own CSS). */
   readonly stylesheets: number;
   /** Content security policy violations the page reported, as directive and blocked URI. */
