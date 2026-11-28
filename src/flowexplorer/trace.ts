@@ -62,9 +62,10 @@ export function startOfFinding(exploration: FlowExploration, ref: FlowFindingRef
   return exploration.starts.find((start) => start.findings?.some((finding) => sameFinding(finding, ref)))?.start;
 }
 
-/** What a step does: the command, or the timer. */
+/** What a step does: the command, the timer, or the next row of a command whose rows chain (spec:dsl-kotlin/flow-explorer#fx-g9). */
 export function stepName(step: FlowTraceStep): string {
   if (step.timer !== undefined) return `${step.timer} (timer)`;
+  if (step.kind === 'continuation' && step.command !== undefined) return `${step.command} (continuation)`;
   return step.command ?? step.trigger ?? step.kind ?? 'step';
 }
 

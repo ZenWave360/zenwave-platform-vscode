@@ -130,6 +130,7 @@ test('a server that has none of the requests is told so in words', () => {
 test('a step reads as its command and what it changes', () => {
   assert.equal(stepSummary(STEPS[0]!), 'startOrderCheckout → Order: none→CREATED');
   assert.equal(stepSummary(STEPS[1]!), 'expireReservation (timer)');
+  assert.equal(stepSummary({ kind: 'continuation', command: 'retryPayment', diff: { Payment: 'RETRYING→AUTHORIZED' } }), 'retryPayment (continuation) → Payment: RETRYING→AUTHORIZED');
   assert.equal(stepLabel(2, 3, STEPS[2]!), 'Step 3/3: cancelOrder → Payment: CAPTURED→CAPTURED, Order: CREATED→CANCELLED');
 });
 
