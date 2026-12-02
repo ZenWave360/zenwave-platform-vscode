@@ -3,7 +3,9 @@
 A domain modeling platform. It gives structure to your domain discovery (Event Storming, domain modeling) in models that your AI agents can understand and your architects and developers can edit and validate.
 
 > **Early access, work in progress.**
-> Feedback and questions at [GitHub Discussions](https://github.com/ZenWave360/zenwave-platform-vscode/discussions).
+> Feedback and questions on [Discord](https://discord.gg/TWyXEeV2Ae) or [GitHub Discussions](https://github.com/ZenWave360/zenwave-platform-vscode/discussions).
+
+[![Discord](https://img.shields.io/discord/1290695715286421559?label=Discord&logo=discord&logoColor=white)](https://discord.gg/TWyXEeV2Ae)
 
 > 📸 **Screenshot (hero):** VS Code with a ZDL file on the left and its preview on the right, showing a class diagram of an aggregate. The ZenWave status bar item visible at the bottom.
 
