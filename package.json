@@ -8,6 +8,7 @@
   "icon": "resources/zenwave-brand/zenwave-platform-icon.png",
   "private": true,
   "homepage": "https://www.zenwave360.io/",
+  "qna": "https://discord.gg/TWyXEeV2Ae",
   "bugs": {
     "url": "https://github.com/ZenWave360/zenwave-platform-vscode/issues"
   },
