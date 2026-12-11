@@ -501,7 +501,7 @@
       ]
     },
     "keywords": {
-      "match": "\\b(import|config|apis|zdl|plugins|policies|rules|disabled|asyncapi|openapi|entity|enum|input|output|event|relationship|ManyToMany|ManyToOne|OneToMany|OneToOne|service|aggregate|id|for|from|to|withEvents|with|lifecycle|initial|inherit)\\b",
+      "match": "\\b(import|config|apis|zdl|plugins|policies|rules|disabled|asyncapi|openapi|entity|enum|input|output|event|relationship|ManyToMany|ManyToOne|OneToMany|OneToOne|service|aggregate|id|for|from|to|withEvents|with|lifecycle|initial|inherit|void)\\b",
       "name": "keyword.control.zdl"
     },
     "legacyConstants": {
