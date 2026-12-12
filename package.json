@@ -63,11 +63,11 @@
   },
   "zenwaveLanguageServer": {
     "package": "@zenwave360/lsp-js",
-    "version": "0.9.0"
+    "version": "1.0.0-next.41.1"
   },
   "zenwaveEventFlowWebview": {
     "package": "@zenwave360/vistas-eventflow-webview",
-    "version": "0.2.0",
+    "version": "0.0.0-next-20261212063058",
     "protocol": "zenwave.eventflow.webview",
     "protocolVersion": 1
   },
@@ -1411,8 +1411,8 @@
     "@vscode/test-electron": "^3.1.0",
     "@vscode/test-web": "^0.0.81",
     "@vscode/vsce": "^3.0.0",
-    "@zenwave360/lsp-js": "0.9.0",
-    "@zenwave360/vistas-eventflow-webview": "0.2.0",
+    "@zenwave360/lsp-js": "1.0.0-next.41.1",
+    "@zenwave360/vistas-eventflow-webview": "0.0.0-next-20261212063058",
     "adm-zip": "^0.6.1",
     "esbuild": "^0.23.0",
     "eslint": "^8.57.0",
